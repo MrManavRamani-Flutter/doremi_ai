@@ -1,5 +1,6 @@
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../services/mobile_assistant_service.dart';
 import '../theme/app_colors.dart';
 
@@ -11,14 +12,42 @@ class MobileAssistantScreen extends StatefulWidget {
 }
 
 class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
+  static const _widgetChannel =
+      MethodChannel('com.doremi.doremi_flutter/widget');
   final MobileAssistantService _service = MobileAssistantService();
   int _tabIndex = 0;
 
   @override
   void initState() {
     super.initState();
-    _service.initialize();
+    _service.initialize().then((_) => _initWidgetChannel());
     _service.addListener(_onUpdate);
+  }
+
+  Future<void> _initWidgetChannel() async {
+    _widgetChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onWidgetAction' && call.arguments is String) {
+        _handleWidgetAction(call.arguments as String);
+      }
+    });
+    try {
+      final initial = await _widgetChannel.invokeMethod<String>('getInitialAction');
+      if (initial != null) {
+        _handleWidgetAction(initial);
+      }
+    } catch (_) {}
+  }
+
+  void _handleWidgetAction(String action) {
+    if (action == 'speak') {
+      _service.toggleListening();
+    } else if (action == 'battery') {
+      setState(() => _tabIndex = 2);
+      _service.announceBatteryNow();
+    } else if (action == 'check') {
+      setState(() => _tabIndex = 3);
+      _service.runDiagnostics();
+    }
   }
 
   @override
