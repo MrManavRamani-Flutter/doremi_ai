@@ -131,9 +131,10 @@ class MobileAssistantService extends ChangeNotifier {
     _initialized = true;
 
     await _tts.setLanguage('en-IN');
-    await _tts.setPitch(1.22);
-    await _tts.setSpeechRate(0.5);
+    await _tts.setPitch(1.03);
+    await _tts.setSpeechRate(0.46);
     await _tts.setVolume(1.0);
+    await _selectNaturalVoice();
 
     _tts.setStartHandler(() {
       isSpeaking = true;
@@ -159,6 +160,39 @@ class MobileAssistantService extends ChangeNotifier {
     _tickTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       _checkSchedule();
     });
+  }
+
+  Future<void> _selectNaturalVoice() async {
+    try {
+      final voices = await _tts.getVoices;
+      if (voices is List) {
+        Map<String, String>? bestVoice;
+        for (final v in voices) {
+          if (v is Map) {
+            final name = (v['name'] ?? '').toString().toLowerCase();
+            final locale = (v['locale'] ?? '').toString().toLowerCase();
+            if (locale.startsWith('en-in') && name.contains('network')) {
+              bestVoice = {
+                'name': v['name'].toString(),
+                'locale': v['locale'].toString(),
+              };
+              break;
+            }
+            if (bestVoice == null &&
+                locale.startsWith('en') &&
+                name.contains('network')) {
+              bestVoice = {
+                'name': v['name'].toString(),
+                'locale': v['locale'].toString(),
+              };
+            }
+          }
+        }
+        if (bestVoice != null) {
+          await _tts.setVoice(bestVoice);
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadData() async {
