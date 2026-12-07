@@ -331,6 +331,25 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
               ),
             ),
           ),
+        const SizedBox(height: 16),
+        const Text(
+          'Real Voice Clips (Tap to Play)',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: MobileAssistantService.voiceClips.entries
+              .map(
+                (entry) => ActionChip(
+                  avatar: const Icon(Icons.play_arrow, size: 18),
+                  label: Text(entry.key),
+                  onPressed: () => _service.playVoiceClip(entry.value),
+                ),
+              )
+              .toList(),
+        ),
       ],
     );
   }

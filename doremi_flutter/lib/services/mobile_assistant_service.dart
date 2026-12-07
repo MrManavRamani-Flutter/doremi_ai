@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
@@ -98,7 +99,25 @@ class MobileAssistantService extends ChangeNotifier {
   MobileAssistantService._internal();
 
   final FlutterTts _tts = FlutterTts();
+  final AudioPlayer _audioPlayer = AudioPlayer();
   final Battery _battery = Battery();
+
+  static const Map<String, String> voiceClips = {
+    'Good Morning (Female)':
+        'voices/universfield-female-voice-good-morning-242169.mp3',
+    'Are You Ready?': 'voices/freesound_community-are-you-ready-90703.mp3',
+    'Yeah Boy! (Success)': 'voices/universfield-yeah-boy-114748.mp3',
+    'Doing! (Action)': 'voices/freesound_community-doing-107656.mp3',
+    'Fire! (Urgent Alert)': 'voices/universfield-male-shouting-fire-259681.mp3',
+    'Child No 1': 'voices/universfield-child-voice-no-02-242246.mp3',
+    'Child No 2': 'voices/universfield-child-voice-no-243751.mp3',
+    'Ehhh': 'voices/freesound_community-ehhhmp3-14559.mp3',
+    'Girl Scream': 'voices/freesound_community-girl-scream-83987.mp3',
+    'Evil Cartoon Laugh':
+        'voices/freesound_community-funny-evil-cartoon-voice-with-laugh-14623.mp3',
+    'Hysterical Laugh':
+        'voices/applehillstudios-male-hysterical-laugh-645471.mp3',
+  };
 
   bool _initialized = false;
   bool isMuted = false;
@@ -234,6 +253,12 @@ class MobileAssistantService extends ChangeNotifier {
         'alarms', jsonEncode(alarms.map((e) => e.toJson()).toList()));
   }
 
+  Future<void> playVoiceClip(String assetPath) async {
+    if (isMuted) return;
+    await _audioPlayer.stop();
+    await _audioPlayer.play(AssetSource(assetPath));
+  }
+
   Future<void> speak(String text) async {
     lastAlertMessage = text;
     notifyListeners();
@@ -247,6 +272,7 @@ class MobileAssistantService extends ChangeNotifier {
     activeAlarmLabel = null;
     _alarmLoopTimer?.cancel();
     _alarmLoopTimer = null;
+    await _audioPlayer.stop();
     await _tts.stop();
     isSpeaking = false;
     notifyListeners();
@@ -255,6 +281,7 @@ class MobileAssistantService extends ChangeNotifier {
   Future<void> toggleMute() async {
     isMuted = !isMuted;
     if (isMuted) {
+      await _audioPlayer.stop();
       await _tts.stop();
       isSpeaking = false;
     }
@@ -355,17 +382,28 @@ class MobileAssistantService extends ChangeNotifier {
     activeAlarmLabel = label;
     notifyListeners();
 
+    playVoiceClip('voices/universfield-female-voice-good-morning-242169.mp3');
     final message = 'Good morning! Wake up! $label';
-    speak(message);
+    Future.delayed(const Duration(seconds: 2), () {
+      if (isAlarmRinging && !isMuted) {
+        speak(message);
+      }
+    });
 
     _alarmLoopTimer?.cancel();
-    _alarmLoopTimer = Timer.periodic(const Duration(seconds: 7), (_) {
+    _alarmLoopTimer = Timer.periodic(const Duration(seconds: 8), (_) {
       if (!isAlarmRinging) {
         _alarmLoopTimer?.cancel();
         return;
       }
       if (!isMuted) {
-        _tts.speak(message);
+        playVoiceClip(
+            'voices/universfield-female-voice-good-morning-242169.mp3');
+        Future.delayed(const Duration(seconds: 2), () {
+          if (isAlarmRinging && !isMuted) {
+            _tts.speak(message);
+          }
+        });
       }
     });
   }
