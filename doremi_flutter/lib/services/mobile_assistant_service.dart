@@ -356,9 +356,15 @@ class MobileAssistantService extends ChangeNotifier {
     await speak('You said: $spoken');
   }
 
+  Future<void> _stopAllAudio() async {
+    await _audioPlayer.stop();
+    await _tts.stop();
+    isSpeaking = false;
+  }
+
   Future<void> playVoiceClip(String assetPath) async {
     if (isMuted) return;
-    await _audioPlayer.stop();
+    await _stopAllAudio();
     await _audioPlayer.play(AssetSource(assetPath));
   }
 
@@ -366,7 +372,7 @@ class MobileAssistantService extends ChangeNotifier {
     lastAlertMessage = text;
     notifyListeners();
     if (isMuted) return;
-    await _tts.stop();
+    await _stopAllAudio();
     await _tts.speak(text);
   }
 
