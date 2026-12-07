@@ -417,12 +417,11 @@ class MobileAssistantService extends ChangeNotifier {
 
   Future<void> announceBatteryNow() async {
     await refreshBattery();
-    final stateText = batteryState == BatteryState.charging
-        ? 'and charging'
-        : batteryState == BatteryState.full
-            ? 'and fully charged'
-            : 'on battery';
-    await speak('Your phone battery is at $batteryLevel percent, $stateText.');
+    if (batteryLevel <= lowBatteryThreshold) {
+      await playVoiceClip('voices/doremi_battery_low.mp3');
+    } else {
+      await playVoiceClip('voices/doremi_battery_ok.mp3');
+    }
   }
 
   void _checkSchedule() async {
@@ -500,17 +499,16 @@ class MobileAssistantService extends ChangeNotifier {
     activeAlarmLabel = label;
     notifyListeners();
 
-    playVoiceClip('voices/universfield-female-voice-good-morning-242169.mp3');
+    playVoiceClip('voices/doremi_alarm.mp3');
 
     _alarmLoopTimer?.cancel();
-    _alarmLoopTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+    _alarmLoopTimer = Timer.periodic(const Duration(seconds: 6), (_) {
       if (!isAlarmRinging) {
         _alarmLoopTimer?.cancel();
         return;
       }
       if (!isMuted) {
-        playVoiceClip(
-            'voices/universfield-female-voice-good-morning-242169.mp3');
+        playVoiceClip('voices/doremi_alarm.mp3');
       }
     });
   }
@@ -705,8 +703,7 @@ class MobileAssistantService extends ChangeNotifier {
     notifyListeners();
 
     final passedCount = results.where((r) => r.passed).length;
-    await speak(
-        'Device check complete. $passedCount out of ${results.length} systems are working properly.');
+    await playVoiceClip('voices/doremi_check_done.mp3');
   }
 
   @override
