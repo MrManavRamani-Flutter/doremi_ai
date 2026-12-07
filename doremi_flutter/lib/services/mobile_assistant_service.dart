@@ -1,0 +1,540 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:battery_plus/battery_plus.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:sensors_plus/sensors_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class NoteItem {
+  final String id;
+  final String text;
+  final DateTime? reminderTime;
+  bool isDone;
+  bool reminderTriggered;
+
+  NoteItem({
+    required this.id,
+    required this.text,
+    this.reminderTime,
+    this.isDone = false,
+    this.reminderTriggered = false,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'text': text,
+        'reminderTime': reminderTime?.toIso8601String(),
+        'isDone': isDone,
+        'reminderTriggered': reminderTriggered,
+      };
+
+  factory NoteItem.fromJson(Map<String, dynamic> json) => NoteItem(
+        id: json['id'] as String,
+        text: json['text'] as String,
+        reminderTime: json['reminderTime'] != null
+            ? DateTime.tryParse(json['reminderTime'] as String)
+            : null,
+        isDone: json['isDone'] as bool? ?? false,
+        reminderTriggered: json['reminderTriggered'] as bool? ?? false,
+      );
+}
+
+class AlarmItem {
+  final String id;
+  final int hour;
+  final int minute;
+  final String label;
+  bool enabled;
+
+  AlarmItem({
+    required this.id,
+    required this.hour,
+    required this.minute,
+    required this.label,
+    this.enabled = true,
+  });
+
+  String get formattedTime {
+    final h = hour.toString().padLeft(2, '0');
+    final m = minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'hour': hour,
+        'minute': minute,
+        'label': label,
+        'enabled': enabled,
+      };
+
+  factory AlarmItem.fromJson(Map<String, dynamic> json) => AlarmItem(
+        id: json['id'] as String,
+        hour: json['hour'] as int,
+        minute: json['minute'] as int,
+        label: json['label'] as String? ?? 'Wake up!',
+        enabled: json['enabled'] as bool? ?? true,
+      );
+}
+
+class DiagnosticResult {
+  final String name;
+  final bool passed;
+  final String detail;
+
+  DiagnosticResult({
+    required this.name,
+    required this.passed,
+    required this.detail,
+  });
+}
+
+class MobileAssistantService extends ChangeNotifier {
+  static final MobileAssistantService _instance =
+      MobileAssistantService._internal();
+  factory MobileAssistantService() => _instance;
+  MobileAssistantService._internal();
+
+  final FlutterTts _tts = FlutterTts();
+  final Battery _battery = Battery();
+
+  bool _initialized = false;
+  bool isMuted = false;
+  bool isSpeaking = false;
+  bool isAlarmRinging = false;
+  String? activeAlarmLabel;
+  String? lastAlertMessage;
+
+  int batteryLevel = 0;
+  BatteryState batteryState = BatteryState.unknown;
+  bool lowBatteryAlertEnabled = true;
+  int lowBatteryThreshold = 20;
+  int periodicBatteryMinutes = 30;
+  bool periodicBatteryEnabled = true;
+
+  List<NoteItem> notes = [];
+  List<AlarmItem> alarms = [];
+  List<DiagnosticResult> diagnostics = [];
+  bool isRunningDiagnostics = false;
+
+  Timer? _tickTimer;
+  Timer? _alarmLoopTimer;
+  DateTime? _lastBatteryNotifyTime;
+  bool _lowBatteryNotified = false;
+  bool _fullBatteryNotified = false;
+  int? _lastTriggeredMinuteKey;
+
+  Future<void> initialize() async {
+    if (_initialized) return;
+    _initialized = true;
+
+    await _tts.setLanguage('en-IN');
+    await _tts.setPitch(1.22);
+    await _tts.setSpeechRate(0.5);
+    await _tts.setVolume(1.0);
+
+    _tts.setStartHandler(() {
+      isSpeaking = true;
+      notifyListeners();
+    });
+    _tts.setCompletionHandler(() {
+      isSpeaking = false;
+      notifyListeners();
+    });
+    _tts.setCancelHandler(() {
+      isSpeaking = false;
+      notifyListeners();
+    });
+
+    await _loadData();
+    await refreshBattery();
+
+    _battery.onBatteryStateChanged.listen((state) {
+      batteryState = state;
+      refreshBattery();
+    });
+
+    _tickTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      _checkSchedule();
+    });
+  }
+
+  Future<void> _loadData() async {
+    final prefs = await SharedPreferences.getInstance();
+    isMuted = prefs.getBool('isMuted') ?? false;
+    lowBatteryAlertEnabled = prefs.getBool('lowBatteryAlertEnabled') ?? true;
+    lowBatteryThreshold = prefs.getInt('lowBatteryThreshold') ?? 20;
+    periodicBatteryEnabled = prefs.getBool('periodicBatteryEnabled') ?? true;
+    periodicBatteryMinutes = prefs.getInt('periodicBatteryMinutes') ?? 30;
+
+    final notesRaw = prefs.getString('notes');
+    if (notesRaw != null) {
+      final list = jsonDecode(notesRaw) as List<dynamic>;
+      notes = list
+          .map((e) => NoteItem.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
+
+    final alarmsRaw = prefs.getString('alarms');
+    if (alarmsRaw != null) {
+      final list = jsonDecode(alarmsRaw) as List<dynamic>;
+      alarms = list
+          .map((e) => AlarmItem.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
+    notifyListeners();
+  }
+
+  Future<void> _saveData() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('isMuted', isMuted);
+    await prefs.setBool('lowBatteryAlertEnabled', lowBatteryAlertEnabled);
+    await prefs.setInt('lowBatteryThreshold', lowBatteryThreshold);
+    await prefs.setBool('periodicBatteryEnabled', periodicBatteryEnabled);
+    await prefs.setInt('periodicBatteryMinutes', periodicBatteryMinutes);
+    await prefs.setString(
+        'notes', jsonEncode(notes.map((e) => e.toJson()).toList()));
+    await prefs.setString(
+        'alarms', jsonEncode(alarms.map((e) => e.toJson()).toList()));
+  }
+
+  Future<void> speak(String text) async {
+    lastAlertMessage = text;
+    notifyListeners();
+    if (isMuted) return;
+    await _tts.stop();
+    await _tts.speak(text);
+  }
+
+  Future<void> stopVoice() async {
+    isAlarmRinging = false;
+    activeAlarmLabel = null;
+    _alarmLoopTimer?.cancel();
+    _alarmLoopTimer = null;
+    await _tts.stop();
+    isSpeaking = false;
+    notifyListeners();
+  }
+
+  Future<void> toggleMute() async {
+    isMuted = !isMuted;
+    if (isMuted) {
+      await _tts.stop();
+      isSpeaking = false;
+    }
+    await _saveData();
+    notifyListeners();
+  }
+
+  Future<void> refreshBattery() async {
+    try {
+      batteryLevel = await _battery.batteryLevel;
+      batteryState = await _battery.batteryState;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> announceBatteryNow() async {
+    await refreshBattery();
+    final stateText = batteryState == BatteryState.charging
+        ? 'and charging'
+        : batteryState == BatteryState.full
+            ? 'and fully charged'
+            : 'on battery';
+    await speak('Your phone battery is at $batteryLevel percent, $stateText.');
+  }
+
+  void _checkSchedule() async {
+    final now = DateTime.now();
+
+    // 1. Check Alarms
+    final minuteKey = now.year * 100000000 +
+        now.month * 1000000 +
+        now.day * 10000 +
+        now.hour * 100 +
+        now.minute;
+    if (_lastTriggeredMinuteKey != minuteKey) {
+      for (final alarm in alarms) {
+        if (alarm.enabled &&
+            alarm.hour == now.hour &&
+            alarm.minute == now.minute) {
+          _lastTriggeredMinuteKey = minuteKey;
+          triggerVoiceAlarm(alarm.label);
+          break;
+        }
+      }
+    }
+
+    // 2. Check Note Reminders
+    bool notesChanged = false;
+    for (final note in notes) {
+      if (!note.isDone &&
+          !note.reminderTriggered &&
+          note.reminderTime != null &&
+          !now.isBefore(note.reminderTime!)) {
+        note.reminderTriggered = true;
+        notesChanged = true;
+        await speak('Reminder: ${note.text}');
+      }
+    }
+    if (notesChanged) {
+      await _saveData();
+      notifyListeners();
+    }
+
+    // 3. Check Battery Alerts
+    await refreshBattery();
+    if (lowBatteryAlertEnabled &&
+        batteryLevel <= lowBatteryThreshold &&
+        batteryState != BatteryState.charging &&
+        !_lowBatteryNotified) {
+      _lowBatteryNotified = true;
+      await speak(
+          'Low battery alert! Only $batteryLevel percent charging remaining.');
+    } else if (batteryLevel > lowBatteryThreshold + 5) {
+      _lowBatteryNotified = false;
+    }
+
+    if (batteryLevel == 100 &&
+        batteryState == BatteryState.full &&
+        !_fullBatteryNotified) {
+      _fullBatteryNotified = true;
+      await speak('Battery is 100 percent charged. You can unplug now.');
+    } else if (batteryLevel < 98) {
+      _fullBatteryNotified = false;
+    }
+
+    if (periodicBatteryEnabled) {
+      if (_lastBatteryNotifyTime == null ||
+          now.difference(_lastBatteryNotifyTime!).inMinutes >=
+              periodicBatteryMinutes) {
+        _lastBatteryNotifyTime = now;
+        await speak('Battery update: $batteryLevel percent remaining.');
+      }
+    }
+  }
+
+  void triggerVoiceAlarm(String label) {
+    isAlarmRinging = true;
+    activeAlarmLabel = label;
+    notifyListeners();
+
+    final message = 'Good morning! Wake up! $label';
+    speak(message);
+
+    _alarmLoopTimer?.cancel();
+    _alarmLoopTimer = Timer.periodic(const Duration(seconds: 7), (_) {
+      if (!isAlarmRinging) {
+        _alarmLoopTimer?.cancel();
+        return;
+      }
+      if (!isMuted) {
+        _tts.speak(message);
+      }
+    });
+  }
+
+  Future<void> addNote(String text, {DateTime? reminderTime}) async {
+    notes.insert(
+      0,
+      NoteItem(
+        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        text: text,
+        reminderTime: reminderTime,
+      ),
+    );
+    await _saveData();
+    notifyListeners();
+  }
+
+  Future<void> toggleNoteDone(String id) async {
+    final idx = notes.indexWhere((n) => n.id == id);
+    if (idx != -1) {
+      notes[idx].isDone = !notes[idx].isDone;
+      await _saveData();
+      notifyListeners();
+    }
+  }
+
+  Future<void> deleteNote(String id) async {
+    notes.removeWhere((n) => n.id == id);
+    await _saveData();
+    notifyListeners();
+  }
+
+  Future<void> addAlarm(int hour, int minute, String label) async {
+    alarms.add(
+      AlarmItem(
+        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        hour: hour,
+        minute: minute,
+        label: label.isEmpty ? 'Wake up!' : label,
+      ),
+    );
+    await _saveData();
+    notifyListeners();
+  }
+
+  Future<void> toggleAlarm(String id) async {
+    final idx = alarms.indexWhere((a) => a.id == id);
+    if (idx != -1) {
+      alarms[idx].enabled = !alarms[idx].enabled;
+      await _saveData();
+      notifyListeners();
+    }
+  }
+
+  Future<void> deleteAlarm(String id) async {
+    alarms.removeWhere((a) => a.id == id);
+    await _saveData();
+    notifyListeners();
+  }
+
+  Future<void> updateBatterySettings({
+    bool? lowAlert,
+    int? threshold,
+    bool? periodicAlert,
+    int? intervalMinutes,
+  }) async {
+    if (lowAlert != null) lowBatteryAlertEnabled = lowAlert;
+    if (threshold != null) lowBatteryThreshold = threshold;
+    if (periodicAlert != null) periodicBatteryEnabled = periodicAlert;
+    if (intervalMinutes != null) periodicBatteryMinutes = intervalMinutes;
+    await _saveData();
+    notifyListeners();
+  }
+
+  Future<void> runDiagnostics() async {
+    isRunningDiagnostics = true;
+    diagnostics = [];
+    notifyListeners();
+
+    final results = <DiagnosticResult>[];
+
+    // 1. Battery
+    try {
+      final lvl = await _battery.batteryLevel;
+      final st = await _battery.batteryState;
+      results.add(DiagnosticResult(
+        name: 'Battery & Charging',
+        passed: lvl >= 0,
+        detail: '$lvl% (${st.name})',
+      ));
+    } catch (e) {
+      results.add(DiagnosticResult(
+        name: 'Battery & Charging',
+        passed: false,
+        detail: 'Error: $e',
+      ));
+    }
+
+    // 2. Connectivity
+    try {
+      final conn = await Connectivity().checkConnectivity();
+      final active = conn.where((c) => c != ConnectivityResult.none).toList();
+      results.add(DiagnosticResult(
+        name: 'Network & Wi-Fi',
+        passed: active.isNotEmpty,
+        detail: active.isEmpty
+            ? 'Offline'
+            : active.map((e) => e.name).join(', '),
+      ));
+    } catch (e) {
+      results.add(DiagnosticResult(
+        name: 'Network & Wi-Fi',
+        passed: false,
+        detail: 'Error: $e',
+      ));
+    }
+
+    // 3. Accelerometer
+    try {
+      final event = await accelerometerEventStream()
+          .first
+          .timeout(const Duration(seconds: 2));
+      results.add(DiagnosticResult(
+        name: 'Accelerometer Sensor',
+        passed: true,
+        detail:
+            'OK (x:${event.x.toStringAsFixed(1)}, y:${event.y.toStringAsFixed(1)}, z:${event.z.toStringAsFixed(1)})',
+      ));
+    } catch (_) {
+      results.add(DiagnosticResult(
+        name: 'Accelerometer Sensor',
+        passed: false,
+        detail: 'No sensor event received',
+      ));
+    }
+
+    // 4. Gyroscope
+    try {
+      final event = await gyroscopeEventStream()
+          .first
+          .timeout(const Duration(seconds: 2));
+      results.add(DiagnosticResult(
+        name: 'Gyroscope Sensor',
+        passed: true,
+        detail:
+            'OK (x:${event.x.toStringAsFixed(2)}, y:${event.y.toStringAsFixed(2)})',
+      ));
+    } catch (_) {
+      results.add(DiagnosticResult(
+        name: 'Gyroscope Sensor',
+        passed: false,
+        detail: 'No sensor event received',
+      ));
+    }
+
+    // 5. TTS Voice Engine
+    try {
+      final langs = await _tts.getLanguages;
+      results.add(DiagnosticResult(
+        name: 'Voice / TTS Engine',
+        passed: langs != null,
+        detail: isMuted ? 'Ready (Currently Muted)' : 'Ready & Active',
+      ));
+    } catch (e) {
+      results.add(DiagnosticResult(
+        name: 'Voice / TTS Engine',
+        passed: false,
+        detail: 'Error: $e',
+      ));
+    }
+
+    // 6. Local Storage
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('_diag_test', 'ok');
+      final val = prefs.getString('_diag_test');
+      results.add(DiagnosticResult(
+        name: 'Local Storage',
+        passed: val == 'ok',
+        detail: val == 'ok' ? 'Read/Write OK' : 'Failed',
+      ));
+    } catch (e) {
+      results.add(DiagnosticResult(
+        name: 'Local Storage',
+        passed: false,
+        detail: 'Error: $e',
+      ));
+    }
+
+    diagnostics = results;
+    isRunningDiagnostics = false;
+    notifyListeners();
+
+    final passedCount = results.where((r) => r.passed).length;
+    await speak(
+        'Device check complete. $passedCount out of ${results.length} systems are working properly.');
+  }
+
+  @override
+  void dispose() {
+    _tickTimer?.cancel();
+    _alarmLoopTimer?.cancel();
+    super.dispose();
+  }
+}
+

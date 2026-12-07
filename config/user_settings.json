@@ -1,0 +1,19 @@
+{
+  "language": "hi",
+  "greet_on_startup": true,
+  "voice_preset": "doremi_anime",
+  "speech_rate": 185,
+  "speech_volume": 1.0,
+  "pitch_offset": 0,
+  "sfx_enabled": true,
+  "sfx_volume": 0.18,
+  "theme_appearance": "dark",
+  "theme_accent": "pink",
+  "default_mode": "ui",
+  "energy_threshold": 220,
+  "auto_listen": true,
+  "cloud_fallback": true,
+  "peeker_animation": true,
+  "assistant_name": "Doremi",
+  "user_name": "Sir"
+}

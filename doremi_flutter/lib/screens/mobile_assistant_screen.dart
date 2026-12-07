@@ -1,0 +1,517 @@
+import 'package:battery_plus/battery_plus.dart';
+import 'package:flutter/material.dart';
+import '../services/mobile_assistant_service.dart';
+import '../theme/app_colors.dart';
+
+class MobileAssistantScreen extends StatefulWidget {
+  const MobileAssistantScreen({super.key});
+
+  @override
+  State<MobileAssistantScreen> createState() => _MobileAssistantScreenState();
+}
+
+class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
+  final MobileAssistantService _service = MobileAssistantService();
+  int _tabIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _service.initialize();
+    _service.addListener(_onUpdate);
+  }
+
+  @override
+  void dispose() {
+    _service.removeListener(_onUpdate);
+    super.dispose();
+  }
+
+  void _onUpdate() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _showAddAlarmDialog() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.now(),
+    );
+    if (picked == null || !mounted) return;
+
+    final labelController = TextEditingController(text: 'Good morning! Time to wake up!');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Alarm Label'),
+        content: TextField(
+          controller: labelController,
+          decoration: const InputDecoration(
+            hintText: 'What should Dorami say?',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Set Alarm'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await _service.addAlarm(
+        picked.hour,
+        picked.minute,
+        labelController.text.trim(),
+      );
+    }
+  }
+
+  Future<void> _showAddNoteDialog() async {
+    final noteController = TextEditingController();
+    DateTime? reminderTime;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text('Add Note & Reminder'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: noteController,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  hintText: 'Write your note...',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      reminderTime == null
+                          ? 'No reminder set'
+                          : 'Remind at: ${reminderTime!.hour.toString().padLeft(2, '0')}:${reminderTime!.minute.toString().padLeft(2, '0')}',
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () async {
+                      final t = await showTimePicker(
+                        context: ctx,
+                        initialTime: TimeOfDay.now(),
+                      );
+                      if (t != null) {
+                        final now = DateTime.now();
+                        var dt = DateTime(
+                            now.year, now.month, now.day, t.hour, t.minute);
+                        if (dt.isBefore(now)) {
+                          dt = dt.add(const Duration(days: 1));
+                        }
+                        setDialogState(() => reminderTime = dt);
+                      }
+                    },
+                    icon: const Icon(Icons.notifications_active_outlined),
+                    label: const Text('Set Time'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final text = noteController.text.trim();
+                if (text.isNotEmpty) {
+                  await _service.addNote(text, reminderTime: reminderTime);
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        backgroundColor: AppColors.surface,
+        title: const Text(
+          'Doremi Assistant',
+          style: TextStyle(fontWeight: FontWeight.w600),
+        ),
+        actions: [
+          IconButton(
+            tooltip: _service.isMuted ? 'Unmute Voice' : 'Mute Voice',
+            icon: Icon(
+              _service.isMuted ? Icons.volume_off : Icons.volume_up,
+              color: _service.isMuted ? Colors.redAccent : AppColors.gwenCyan,
+            ),
+            onPressed: _service.toggleMute,
+          ),
+          if (_service.isSpeaking || _service.isAlarmRinging)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.redAccent,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: _service.stopVoice,
+                icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                label: const Text('STOP'),
+              ),
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (_service.isAlarmRinging)
+            Container(
+              width: double.infinity,
+              color: Colors.redAccent.withValues(alpha: 0.9),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  const Icon(Icons.alarm_on, color: Colors.white),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'ALARM: ${_service.activeAlarmLabel ?? "Wake up!"}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  ElevatedButton(
+                    onPressed: _service.stopVoice,
+                    child: const Text('STOP'),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: _tabIndex,
+              children: [
+                _buildAlarmsTab(),
+                _buildNotesTab(),
+                _buildBatteryTab(),
+                _buildDiagnosticsTab(),
+              ],
+            ),
+          ),
+        ],
+      ),
+      floatingActionButton: _tabIndex == 0
+          ? FloatingActionButton.extended(
+              onPressed: _showAddAlarmDialog,
+              icon: const Icon(Icons.add_alarm),
+              label: const Text('Add Alarm'),
+            )
+          : _tabIndex == 1
+              ? FloatingActionButton.extended(
+                  onPressed: _showAddNoteDialog,
+                  icon: const Icon(Icons.note_add),
+                  label: const Text('Add Note'),
+                )
+              : null,
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (i) => setState(() => _tabIndex = i),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.alarm),
+            label: 'Alarms',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.note_alt_outlined),
+            label: 'Notes',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.battery_charging_full),
+            label: 'Battery',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.health_and_safety_outlined),
+            label: 'Device Check',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAlarmsTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          color: AppColors.surface,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                const Icon(Icons.record_voice_over, color: AppColors.gwenPink),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'Voice Alarm wakes you up by speaking your label until you tap STOP or Mute.',
+                    style: TextStyle(fontSize: 13),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () =>
+                      _service.triggerVoiceAlarm('Test wake up alarm!'),
+                  child: const Text('Test'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (_service.alarms.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 48),
+            child: Center(
+              child: Text(
+                'No alarms set yet.\nTap "Add Alarm" to create a voice alarm.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white60),
+              ),
+            ),
+          )
+        else
+          ..._service.alarms.map(
+            (alarm) => Card(
+              color: AppColors.surface,
+              margin: const EdgeInsets.only(bottom: 10),
+              child: ListTile(
+                title: Text(
+                  alarm.formattedTime,
+                  style: const TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                subtitle: Text(alarm.label),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Switch(
+                      value: alarm.enabled,
+                      onChanged: (_) => _service.toggleAlarm(alarm.id),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline,
+                          color: Colors.redAccent),
+                      onPressed: () => _service.deleteAlarm(alarm.id),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildNotesTab() {
+    if (_service.notes.isEmpty) {
+      return const Center(
+        child: Text(
+          'No notes yet.\nTap "Add Note" to save a note or reminder.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Colors.white60),
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: _service.notes.length,
+      itemBuilder: (context, index) {
+        final note = _service.notes[index];
+        final rem = note.reminderTime;
+        final remText = rem == null
+            ? 'No reminder'
+            : 'Reminder: ${rem.hour.toString().padLeft(2, '0')}:${rem.minute.toString().padLeft(2, '0')}';
+
+        return Card(
+          color: AppColors.surface,
+          margin: const EdgeInsets.only(bottom: 10),
+          child: ListTile(
+            leading: Checkbox(
+              value: note.isDone,
+              onChanged: (_) => _service.toggleNoteDone(note.id),
+            ),
+            title: Text(
+              note.text,
+              style: TextStyle(
+                decoration:
+                    note.isDone ? TextDecoration.lineThrough : null,
+              ),
+            ),
+            subtitle: Text(remText),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'Speak Note',
+                  icon: const Icon(Icons.volume_up_outlined),
+                  onPressed: () => _service.speak('Note: ${note.text}'),
+                ),
+                IconButton(
+                  icon:
+                      const Icon(Icons.delete_outline, color: Colors.redAccent),
+                  onPressed: () => _service.deleteNote(note.id),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBatteryTab() {
+    final isCharging = _service.batteryState == BatteryState.charging ||
+        _service.batteryState == BatteryState.full;
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          color: AppColors.surface,
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              children: [
+                Icon(
+                  isCharging
+                      ? Icons.battery_charging_full
+                      : Icons.battery_std,
+                  size: 56,
+                  color: _service.batteryLevel <= 20
+                      ? Colors.redAccent
+                      : AppColors.gwenEmerald,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${_service.batteryLevel}%',
+                  style: const TextStyle(
+                    fontSize: 40,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  'Status: ${_service.batteryState.name.toUpperCase()}',
+                  style: const TextStyle(color: Colors.white70),
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: _service.announceBatteryNow,
+                  icon: const Icon(Icons.campaign_outlined),
+                  label: const Text('Announce Battery Now'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          color: AppColors.surface,
+          child: Column(
+            children: [
+              SwitchListTile(
+                title: const Text('Low Battery Voice Alert'),
+                subtitle: Text(
+                    'Notify when battery drops to ${_service.lowBatteryThreshold}%'),
+                value: _service.lowBatteryAlertEnabled,
+                onChanged: (v) => _service.updateBatterySettings(lowAlert: v),
+              ),
+              const Divider(height: 1),
+              SwitchListTile(
+                title: const Text('Periodic Battery Update'),
+                subtitle: Text(
+                    'Notify every ${_service.periodicBatteryMinutes} minutes'),
+                value: _service.periodicBatteryEnabled,
+                onChanged: (v) =>
+                    _service.updateBatterySettings(periodicAlert: v),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDiagnosticsTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        FilledButton.icon(
+          onPressed:
+              _service.isRunningDiagnostics ? null : _service.runDiagnostics,
+          icon: _service.isRunningDiagnostics
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.play_arrow),
+          label: Text(_service.isRunningDiagnostics
+              ? 'Checking Device...'
+              : 'Run Full Device Check'),
+        ),
+        const SizedBox(height: 16),
+        if (_service.diagnostics.isEmpty)
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.only(top: 32),
+              child: Text(
+                'Tap "Run Full Device Check" to test Battery, Network, Sensors, Voice, and Storage.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white60),
+              ),
+            ),
+          )
+        else
+          ..._service.diagnostics.map(
+            (d) => Card(
+              color: AppColors.surface,
+              margin: const EdgeInsets.only(bottom: 10),
+              child: ListTile(
+                leading: Icon(
+                  d.passed ? Icons.check_circle : Icons.error,
+                  color: d.passed ? AppColors.gwenEmerald : Colors.redAccent,
+                ),
+                title: Text(d.name),
+                subtitle: Text(d.detail),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+

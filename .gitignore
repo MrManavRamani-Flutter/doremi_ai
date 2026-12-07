@@ -1,0 +1,9 @@
+.DS_Store
+cache/
+logs/
+__pycache__/
+*.pyc
+doremi_flutter/build/
+doremi_flutter/.dart_tool/
+doremi_flutter/android/.gradle/
+

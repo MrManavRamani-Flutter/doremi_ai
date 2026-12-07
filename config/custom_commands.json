@@ -1,0 +1,41 @@
+[
+  {
+    "id": "cmd_study_mode",
+    "trigger": "स्टडी मोड",
+    "match_type": "contains",
+    "action_type": "speak",
+    "action_target": "",
+    "response_hi": "स्टडी मोड चालू हो गया है, मानव जी! पूरा ध्यान पढ़ाई पर दीजिए, मैं आपके साथ हूँ! 📚✨",
+    "response_gu": "સ્ટડી મોડ ચાલુ થઈ ગયો છે, માનવ ભાઈ! પૂરું ધ્યાન ભણવા પર આપો! 📚✨",
+    "response_en": "Study mode activated, Manav! Focus on your work, I'm right here! 📚✨",
+    "animation": "gadget",
+    "enabled": true,
+    "created_at": "2026-10-12"
+  },
+  {
+    "id": "cmd_coding_time",
+    "trigger": "कोडिंग मोड",
+    "match_type": "contains",
+    "action_type": "open_app",
+    "action_target": "Visual Studio Code",
+    "response_hi": "कोडिंग मोड सक्रिय! आपके लिए एडिटर खोल दिया है, मानव जी! 💻🚀",
+    "response_gu": "કોડિંગ મોડ સક્રિય! એડિટર ઓપન કરી દીધું છે! 💻🚀",
+    "response_en": "Coding mode active! Opening your coding environment now! 💻🚀",
+    "animation": "gadget",
+    "enabled": true,
+    "created_at": "2026-10-12"
+  },
+  {
+    "id": "cmd_good_night",
+    "trigger": "गुड नाईट",
+    "match_type": "contains",
+    "action_type": "speak",
+    "action_target": "",
+    "response_hi": "शुभ रात्रि मानव जी! मीठे सपने देखिएगा, कल सुबह फिर मिलेंगे! 🌙😴✨",
+    "response_gu": "શુભ રાત્રિ માનવ ભાઈ! સરસ ઊંઘ કરો, કાલે સવારે ફરી મળીશું! 🌙😴✨",
+    "response_en": "Good night Manav! Sleep well and sweet dreams! 🌙😴✨",
+    "animation": "clap",
+    "enabled": true,
+    "created_at": "2026-10-12"
+  }
+]
