@@ -3,41 +3,87 @@ package com.doremi.doremi_flutter
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.os.Environment
+import android.os.StatFs
+import android.speech.tts.TextToSpeech
 import android.widget.RemoteViews
+import java.util.Locale
 
 class DoremiWidgetProvider : AppWidgetProvider() {
+
+    companion object {
+        const val ACTION_BATTERY = "com.doremi.doremi_flutter.WIDGET_BATTERY"
+        const val ACTION_CHECK = "com.doremi.doremi_flutter.WIDGET_CHECK"
+        const val ACTION_STOP = "com.doremi.doremi_flutter.WIDGET_STOP"
+        private var tts: TextToSpeech? = null
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
+        val batteryPct = getBatteryLevel(context)
+        val statusText = "Battery: $batteryPct%"
         for (appWidgetId in appWidgetIds) {
-            val views = RemoteViews(context.packageName, R.layout.doremi_widget)
-
-            views.setOnClickPendingIntent(
-                R.id.btn_speak,
-                createActionIntent(context, "speak", 101)
-            )
-            views.setOnClickPendingIntent(
-                R.id.btn_battery,
-                createActionIntent(context, "battery", 102)
-            )
-            views.setOnClickPendingIntent(
-                R.id.btn_check,
-                createActionIntent(context, "check", 103)
-            )
-
-            appWidgetManager.updateAppWidget(appWidgetId, views)
+            updateWidgetView(context, appWidgetManager, appWidgetId, statusText)
         }
     }
 
-    private fun createActionIntent(
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        val action = intent.action ?: return
+        val manager = AppWidgetManager.getInstance(context)
+        val ids = manager.getAppWidgetIds(ComponentName(context, DoremiWidgetProvider::class.java))
+
+        when (action) {
+            ACTION_BATTERY -> {
+                val pct = getBatteryLevel(context)
+                val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+                val charging = bm.isCharging
+                val msg = if (charging) "Battery $pct% (Charging)" else "Battery $pct%"
+                for (id in ids) updateWidgetView(context, manager, id, msg)
+                speakInBackground(context, "Your battery is at $pct percent${if (charging) ", and charging" else ""}.")
+            }
+            ACTION_CHECK -> {
+                val pct = getBatteryLevel(context)
+                val netOk = isNetworkAvailable(context)
+                val freeGb = getFreeStorageGb()
+                val msg = "Bat $pct% | ${if (netOk) "Net OK" else "Offline"} | ${freeGb}GB free"
+                for (id in ids) updateWidgetView(context, manager, id, msg)
+                speakInBackground(context, "Device check complete. Battery $pct percent, network is ${if (netOk) "connected" else "offline"}, and $freeGb gigabytes storage free.")
+            }
+            ACTION_STOP -> {
+                tts?.stop()
+                for (id in ids) updateWidgetView(context, manager, id, "Stopped")
+            }
+        }
+    }
+
+    private fun updateWidgetView(
         context: Context,
-        action: String,
-        requestCode: Int
-    ): PendingIntent {
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        statusText: String
+    ) {
+        val views = RemoteViews(context.packageName, R.layout.doremi_widget)
+        views.setTextViewText(R.id.widget_status, statusText)
+
+        views.setOnClickPendingIntent(R.id.btn_speak, createActivityIntent(context, "speak", 101))
+        views.setOnClickPendingIntent(R.id.btn_battery, createBroadcastIntent(context, ACTION_BATTERY, 102))
+        views.setOnClickPendingIntent(R.id.btn_check, createBroadcastIntent(context, ACTION_CHECK, 103))
+        views.setOnClickPendingIntent(R.id.btn_stop, createBroadcastIntent(context, ACTION_STOP, 104))
+
+        appWidgetManager.updateAppWidget(appWidgetId, views)
+    }
+
+    private fun createActivityIntent(context: Context, action: String, requestCode: Int): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("widget_action", action)
@@ -49,5 +95,48 @@ class DoremiWidgetProvider : AppWidgetProvider() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
-}
 
+    private fun createBroadcastIntent(context: Context, action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(context, DoremiWidgetProvider::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun getBatteryLevel(context: Context): Int {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+    }
+
+    private fun isNetworkAvailable(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun getFreeStorageGb(): Long {
+        val stat = StatFs(Environment.getDataDirectory().path)
+        return (stat.availableBlocksLong * stat.blockSizeLong) / (1024 * 1024 * 1024)
+    }
+
+    private fun speakInBackground(context: Context, text: String) {
+        if (tts == null) {
+            tts = TextToSpeech(context.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    tts?.language = Locale("en", "IN")
+                    tts?.setPitch(1.06f)
+                    tts?.setSpeechRate(0.95f)
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "widget_tts")
+                }
+            }
+        } else {
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "widget_tts")
+        }
+    }
+}
