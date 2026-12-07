@@ -283,6 +283,7 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
                 _buildNotesTab(),
                 _buildBatteryTab(),
                 _buildDiagnosticsTab(),
+                _buildSettingsTab(),
               ],
             ),
           ),
@@ -320,6 +321,10 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
           NavigationDestination(
             icon: Icon(Icons.health_and_safety_outlined),
             label: 'Device Check',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            label: 'Settings',
           ),
         ],
       ),
@@ -594,6 +599,115 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
               ),
             ),
           ),
+      ],
+    );
+  }
+
+  Future<void> _pinWidgetToHomeScreen() async {
+    try {
+      final ok = await _widgetChannel.invokeMethod<bool>('pinWidget') ?? false;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ok
+              ? 'Widget request sent! Confirm on your Home Screen.'
+              : 'Long-press Home Screen -> Widgets -> Doremi AI Assistant.'),
+        ),
+      );
+    } catch (_) {}
+  }
+
+  Widget _buildSettingsTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          color: AppColors.surface,
+          child: ListTile(
+            leading: const Icon(Icons.widgets_outlined, color: AppColors.gwenPink),
+            title: const Text('Add Widget to Home Screen'),
+            subtitle: const Text('Pin Doremi Speak, Battery & Check widget'),
+            trailing: FilledButton(
+              onPressed: _pinWidgetToHomeScreen,
+              child: const Text('Add'),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          color: AppColors.surface,
+          child: Column(
+            children: [
+              SwitchListTile(
+                title: const Text('Mute All Voices'),
+                subtitle: const Text('Silence alarms, reminders & battery alerts'),
+                value: _service.isMuted,
+                onChanged: (_) => _service.toggleMute(),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.record_voice_over, color: AppColors.gwenCyan),
+                title: const Text('Test Doremi Voice'),
+                trailing: TextButton(
+                  onPressed: () =>
+                      _service.playVoiceClip('voices/doremi_check_done.mp3'),
+                  child: const Text('Play'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          color: AppColors.surface,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Low Battery Alert Threshold: ${_service.lowBatteryThreshold}%',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Slider(
+                  value: _service.lowBatteryThreshold.toDouble(),
+                  min: 10,
+                  max: 40,
+                  divisions: 6,
+                  label: '${_service.lowBatteryThreshold}%',
+                  onChanged: (v) =>
+                      _service.updateBatterySettings(threshold: v.round()),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Periodic Battery Check Interval',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [15, 30, 60]
+                      .map(
+                        (mins) => ChoiceChip(
+                          label: Text('$mins min'),
+                          selected: _service.periodicBatteryMinutes == mins,
+                          onSelected: (_) => _service.updateBatterySettings(
+                              intervalMinutes: mins),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Center(
+          child: Text(
+            'Doremi Assistant v1.6.0+11',
+            style: TextStyle(color: Colors.white54, fontSize: 12),
+          ),
+        ),
       ],
     );
   }
