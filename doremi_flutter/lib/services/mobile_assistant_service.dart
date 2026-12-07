@@ -320,7 +320,6 @@ class MobileAssistantService extends ChangeNotifier {
         cmd.contains('diagnostic') ||
         cmd.contains('health') ||
         cmd.contains('device')) {
-      await playVoiceClip('voices/freesound_community-are-you-ready-90703.mp3');
       await runDiagnostics();
       return;
     }
@@ -332,7 +331,6 @@ class MobileAssistantService extends ChangeNotifier {
           .trim();
       final noteText = cleaned.isEmpty ? spoken : cleaned;
       await addNote(noteText);
-      await playVoiceClip('voices/freesound_community-doing-107656.mp3');
       await speak('Note saved: $noteText');
       return;
     }
@@ -492,15 +490,9 @@ class MobileAssistantService extends ChangeNotifier {
     notifyListeners();
 
     playVoiceClip('voices/universfield-female-voice-good-morning-242169.mp3');
-    final message = 'Good morning! Wake up! $label';
-    Future.delayed(const Duration(seconds: 2), () {
-      if (isAlarmRinging && !isMuted) {
-        speak(message);
-      }
-    });
 
     _alarmLoopTimer?.cancel();
-    _alarmLoopTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+    _alarmLoopTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (!isAlarmRinging) {
         _alarmLoopTimer?.cancel();
         return;
@@ -508,11 +500,6 @@ class MobileAssistantService extends ChangeNotifier {
       if (!isMuted) {
         playVoiceClip(
             'voices/universfield-female-voice-good-morning-242169.mp3');
-        Future.delayed(const Duration(seconds: 2), () {
-          if (isAlarmRinging && !isMuted) {
-            _tts.speak(message);
-          }
-        });
       }
     });
   }
