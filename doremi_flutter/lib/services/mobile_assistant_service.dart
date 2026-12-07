@@ -175,6 +175,7 @@ class MobileAssistantService extends ChangeNotifier {
 
     await _loadData();
     await refreshBattery();
+    _lastBatteryNotifyTime = DateTime.now();
 
     _battery.onBatteryStateChanged.listen((state) {
       batteryState = state;
@@ -469,8 +470,7 @@ class MobileAssistantService extends ChangeNotifier {
         batteryState != BatteryState.charging &&
         !_lowBatteryNotified) {
       _lowBatteryNotified = true;
-      await speak(
-          'Low battery alert! Only $batteryLevel percent charging remaining.');
+      await playVoiceClip('voices/doremi_battery_low.mp3');
     } else if (batteryLevel > lowBatteryThreshold + 5) {
       _lowBatteryNotified = false;
     }
@@ -479,17 +479,17 @@ class MobileAssistantService extends ChangeNotifier {
         batteryState == BatteryState.full &&
         !_fullBatteryNotified) {
       _fullBatteryNotified = true;
-      await speak('Battery is 100 percent charged. You can unplug now.');
+      await playVoiceClip('voices/doremi_battery_ok.mp3');
     } else if (batteryLevel < 98) {
       _fullBatteryNotified = false;
     }
 
     if (periodicBatteryEnabled) {
-      if (_lastBatteryNotifyTime == null ||
+      if (_lastBatteryNotifyTime != null &&
           now.difference(_lastBatteryNotifyTime!).inMinutes >=
               periodicBatteryMinutes) {
         _lastBatteryNotifyTime = now;
-        await speak('Battery update: $batteryLevel percent remaining.');
+        await playVoiceClip('voices/doremi_battery_ok.mp3');
       }
     }
   }
