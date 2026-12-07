@@ -191,20 +191,31 @@ class MobileAssistantService extends ChangeNotifier {
       final voices = await _tts.getVoices;
       if (voices is List) {
         Map<String, String>? bestVoice;
+        // Known Google TTS female voice identifiers on Android
+        const femaleHints = [
+          'ene',
+          'ena',
+          'enc',
+          'sfg',
+          'tpf',
+          'iol',
+          'iog',
+          'female',
+          'woman',
+        ];
         for (final v in voices) {
           if (v is Map) {
             final name = (v['name'] ?? '').toString().toLowerCase();
             final locale = (v['locale'] ?? '').toString().toLowerCase();
-            if (locale.startsWith('en-in') && name.contains('network')) {
+            final isFemale = femaleHints.any((h) => name.contains(h));
+            if (locale.startsWith('en-in') && isFemale) {
               bestVoice = {
                 'name': v['name'].toString(),
                 'locale': v['locale'].toString(),
               };
               break;
             }
-            if (bestVoice == null &&
-                locale.startsWith('en') &&
-                name.contains('network')) {
+            if (bestVoice == null && locale.startsWith('en') && isFemale) {
               bestVoice = {
                 'name': v['name'].toString(),
                 'locale': v['locale'].toString(),
