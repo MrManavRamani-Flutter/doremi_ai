@@ -161,6 +161,14 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: _service.isListening ? 'Stop Listening' : 'Speak to Doremi',
+            icon: Icon(
+              _service.isListening ? Icons.mic : Icons.mic_none,
+              color: _service.isListening ? AppColors.gwenPink : Colors.white,
+            ),
+            onPressed: _service.toggleListening,
+          ),
+          IconButton(
             tooltip: _service.isMuted ? 'Unmute Voice' : 'Mute Voice',
             icon: Icon(
               _service.isMuted ? Icons.volume_off : Icons.volume_up,
@@ -185,6 +193,34 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
       ),
       body: Column(
         children: [
+          if (_service.isListening || _service.lastSpokenCommand.isNotEmpty)
+            Container(
+              width: double.infinity,
+              color: AppColors.surface,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    _service.isListening ? Icons.graphic_eq : Icons.record_voice_over,
+                    size: 18,
+                    color: AppColors.gwenCyan,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _service.isListening
+                          ? (_service.lastSpokenCommand.isEmpty
+                              ? 'Listening... Say "Battery", "Check device", "Note ...", or "Alarm 7:30"'
+                              : _service.lastSpokenCommand)
+                          : 'Heard: "${_service.lastSpokenCommand}"',
+                      style: const TextStyle(fontSize: 12, color: Colors.white70),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (_service.isAlarmRinging)
             Container(
               width: double.infinity,

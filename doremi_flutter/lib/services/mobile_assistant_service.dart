@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 class NoteItem {
   final String id;
@@ -101,6 +102,10 @@ class MobileAssistantService extends ChangeNotifier {
   final FlutterTts _tts = FlutterTts();
   final AudioPlayer _audioPlayer = AudioPlayer();
   final Battery _battery = Battery();
+  final SpeechToText _speech = SpeechToText();
+
+  bool isListening = false;
+  String lastSpokenCommand = '';
 
   static const Map<String, String> voiceClips = {
     'Good Morning (Female)':
@@ -251,6 +256,104 @@ class MobileAssistantService extends ChangeNotifier {
         'notes', jsonEncode(notes.map((e) => e.toJson()).toList()));
     await prefs.setString(
         'alarms', jsonEncode(alarms.map((e) => e.toJson()).toList()));
+  }
+
+  Future<void> toggleListening() async {
+    if (isListening) {
+      await _speech.stop();
+      isListening = false;
+      notifyListeners();
+      return;
+    }
+
+    final available = await _speech.initialize(
+      onStatus: (status) {
+        if (status == 'done' || status == 'notListening') {
+          isListening = false;
+          notifyListeners();
+        }
+      },
+      onError: (_) {
+        isListening = false;
+        notifyListeners();
+      },
+    );
+
+    if (!available) {
+      await speak('Microphone permission is required to listen.');
+      return;
+    }
+
+    isListening = true;
+    lastSpokenCommand = '';
+    notifyListeners();
+
+    await _speech.listen(
+      localeId: 'en_IN',
+      listenFor: const Duration(seconds: 8),
+      onResult: (result) {
+        lastSpokenCommand = result.recognizedWords;
+        notifyListeners();
+        if (result.finalResult && result.recognizedWords.trim().isNotEmpty) {
+          isListening = false;
+          notifyListeners();
+          processVoiceCommand(result.recognizedWords.trim());
+        }
+      },
+    );
+  }
+
+  Future<void> processVoiceCommand(String spoken) async {
+    final cmd = spoken.toLowerCase();
+
+    if (cmd.contains('stop') || cmd.contains('mute') || cmd.contains('chup')) {
+      await stopVoice();
+      return;
+    }
+
+    if (cmd.contains('battery') || cmd.contains('charging')) {
+      await announceBatteryNow();
+      return;
+    }
+
+    if (cmd.contains('check') ||
+        cmd.contains('diagnostic') ||
+        cmd.contains('health') ||
+        cmd.contains('device')) {
+      await playVoiceClip('voices/freesound_community-are-you-ready-90703.mp3');
+      await runDiagnostics();
+      return;
+    }
+
+    if (cmd.contains('note') || cmd.contains('remind') || cmd.contains('yaad')) {
+      final cleaned = spoken
+          .replaceFirst(RegExp(r'^(add note|note|remind me|remind)\s*',
+              caseSensitive: false), '')
+          .trim();
+      final noteText = cleaned.isEmpty ? spoken : cleaned;
+      await addNote(noteText);
+      await playVoiceClip('voices/freesound_community-doing-107656.mp3');
+      await speak('Note saved: $noteText');
+      return;
+    }
+
+    if (cmd.contains('alarm') || cmd.contains('wake')) {
+      final match = RegExp(r'(\d{1,2})[:\s](\d{2})').firstMatch(cmd);
+      if (match != null) {
+        final h = int.tryParse(match.group(1)!) ?? 7;
+        final m = int.tryParse(match.group(2)!) ?? 0;
+        if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+          await addAlarm(h, m, 'Voice Alarm');
+          await speak(
+              'Alarm set for ${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}');
+          return;
+        }
+      }
+      triggerVoiceAlarm('Voice Alarm');
+      return;
+    }
+
+    await speak('You said: $spoken');
   }
 
   Future<void> playVoiceClip(String assetPath) async {
