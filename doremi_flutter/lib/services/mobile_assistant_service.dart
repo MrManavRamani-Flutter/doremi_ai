@@ -81,6 +81,26 @@ class AlarmItem {
       );
 }
 
+class PendingCommand {
+  final String id;
+  final String rawText;
+  final String actionType;
+  final String summary;
+  final Map<String, dynamic> payload;
+  String status; // 'pending', 'executed', 'rejected'
+  final DateTime timestamp;
+
+  PendingCommand({
+    required this.id,
+    required this.rawText,
+    required this.actionType,
+    required this.summary,
+    this.payload = const {},
+    this.status = 'pending',
+    DateTime? timestamp,
+  }) : timestamp = timestamp ?? DateTime.now();
+}
+
 class DiagnosticResult {
   final String name;
   final bool passed;
@@ -106,6 +126,9 @@ class MobileAssistantService extends ChangeNotifier {
 
   bool isListening = false;
   String lastSpokenCommand = '';
+  bool requireCommandConfirmation = true;
+  PendingCommand? pendingCommand;
+  final List<PendingCommand> commandHistory = [];
 
   static const Map<String, String> voiceClips = {
     'Good Morning (Female)':
@@ -315,55 +338,160 @@ class MobileAssistantService extends ChangeNotifier {
     );
   }
 
+  Future<void> setRequireConfirmation(bool value) async {
+    requireCommandConfirmation = value;
+    notifyListeners();
+  }
+
+  Future<void> confirmPendingCommand() async {
+    final cmd = pendingCommand;
+    if (cmd == null) return;
+    pendingCommand = null;
+    cmd.status = 'executed';
+    commandHistory.insert(0, cmd);
+    notifyListeners();
+    await _executeCommand(cmd);
+  }
+
+  Future<void> rejectPendingCommand() async {
+    final cmd = pendingCommand;
+    if (cmd == null) return;
+    pendingCommand = null;
+    cmd.status = 'rejected';
+    commandHistory.insert(0, cmd);
+    await _stopAllAudio();
+    notifyListeners();
+  }
+
+  Future<void> _executeCommand(PendingCommand cmd) async {
+    switch (cmd.actionType) {
+      case 'battery':
+        await announceBatteryNow();
+        break;
+      case 'check':
+        await runDiagnostics();
+        break;
+      case 'note':
+        final text = cmd.payload['text'] as String? ?? cmd.rawText;
+        await addNote(text);
+        await playVoiceClip('voices/doremi_note_saved.mp3');
+        break;
+      case 'alarm':
+        final h = cmd.payload['hour'] as int?;
+        final m = cmd.payload['minute'] as int?;
+        if (h != null && m != null) {
+          await addAlarm(h, m, 'Voice Alarm');
+          await speak(
+              'Alarm set for ${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}');
+        } else {
+          triggerVoiceAlarm('Voice Alarm');
+        }
+        break;
+    }
+  }
+
   Future<void> processVoiceCommand(String spoken) async {
-    final cmd = spoken.toLowerCase();
+    final cmd = spoken.toLowerCase().trim();
 
     if (cmd.contains('stop') || cmd.contains('mute') || cmd.contains('chup')) {
+      if (pendingCommand != null) {
+        await rejectPendingCommand();
+      }
       await stopVoice();
       return;
     }
 
-    if (cmd.contains('battery') || cmd.contains('charging')) {
-      await announceBatteryNow();
-      return;
+    if (pendingCommand != null) {
+      if (cmd == 'no' ||
+          cmd.contains('cancel') ||
+          cmd.contains('reject') ||
+          cmd.contains('mat karo')) {
+        await rejectPendingCommand();
+        return;
+      }
+      if (cmd == 'yes' ||
+          cmd == 'ok' ||
+          cmd.contains('confirm') ||
+          cmd.contains('haan')) {
+        await confirmPendingCommand();
+        return;
+      }
     }
 
-    if (cmd.contains('check') ||
+    PendingCommand? parsed;
+    if (cmd.contains('battery') || cmd.contains('charging')) {
+      parsed = PendingCommand(
+        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        rawText: spoken,
+        actionType: 'battery',
+        summary: 'Check & announce battery level',
+      );
+    } else if (cmd.contains('check') ||
         cmd.contains('diagnostic') ||
         cmd.contains('health') ||
         cmd.contains('device')) {
-      await runDiagnostics();
-      return;
-    }
-
-    if (cmd.contains('note') || cmd.contains('remind') || cmd.contains('yaad')) {
+      parsed = PendingCommand(
+        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        rawText: spoken,
+        actionType: 'check',
+        summary: 'Run full device health check',
+      );
+    } else if (cmd.contains('note') ||
+        cmd.contains('remind') ||
+        cmd.contains('yaad')) {
       final cleaned = spoken
-          .replaceFirst(RegExp(r'^(add note|note|remind me|remind)\s*',
-              caseSensitive: false), '')
+          .replaceFirst(
+              RegExp(r'^(add note|note|remind me|remind)\s*',
+                  caseSensitive: false),
+              '')
           .trim();
       final noteText = cleaned.isEmpty ? spoken : cleaned;
-      await addNote(noteText);
-      await speak('Note saved: $noteText');
-      return;
-    }
-
-    if (cmd.contains('alarm') || cmd.contains('wake')) {
+      parsed = PendingCommand(
+        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        rawText: spoken,
+        actionType: 'note',
+        summary: 'Save note: "$noteText"',
+        payload: {'text': noteText},
+      );
+    } else if (cmd.contains('alarm') || cmd.contains('wake')) {
       final match = RegExp(r'(\d{1,2})[:\s](\d{2})').firstMatch(cmd);
       if (match != null) {
         final h = int.tryParse(match.group(1)!) ?? 7;
         final m = int.tryParse(match.group(2)!) ?? 0;
         if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
-          await addAlarm(h, m, 'Voice Alarm');
-          await speak(
-              'Alarm set for ${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}');
-          return;
+          parsed = PendingCommand(
+            id: DateTime.now().millisecondsSinceEpoch.toString(),
+            rawText: spoken,
+            actionType: 'alarm',
+            summary:
+                'Set alarm for ${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}',
+            payload: {'hour': h, 'minute': m},
+          );
         }
       }
-      triggerVoiceAlarm('Voice Alarm');
+      parsed ??= PendingCommand(
+        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        rawText: spoken,
+        actionType: 'alarm',
+        summary: 'Trigger voice alarm',
+      );
+    }
+
+    if (parsed == null) {
+      await speak('Command not recognized: $spoken');
       return;
     }
 
-    await speak('You said: $spoken');
+    if (requireCommandConfirmation) {
+      pendingCommand = parsed;
+      notifyListeners();
+      await speak('Confirm: ${parsed.summary}. Tap Confirm or Reject.');
+    } else {
+      parsed.status = 'executed';
+      commandHistory.insert(0, parsed);
+      notifyListeners();
+      await _executeCommand(parsed);
+    }
   }
 
   Future<void> _stopAllAudio() async {

@@ -250,6 +250,46 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
                 ],
               ),
             ),
+          if (_service.pendingCommand != null)
+            Container(
+              width: double.infinity,
+              color: AppColors.surface,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  const Icon(Icons.help_outline, color: AppColors.gwenCyan),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Confirm Command?',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                        Text(
+                          _service.pendingCommand!.summary,
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.white70),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _service.rejectPendingCommand,
+                    style:
+                        TextButton.styleFrom(foregroundColor: Colors.redAccent),
+                    child: const Text('Reject'),
+                  ),
+                  const SizedBox(width: 4),
+                  FilledButton(
+                    onPressed: _service.confirmPendingCommand,
+                    child: const Text('Confirm'),
+                  ),
+                ],
+              ),
+            ),
           if (_service.isAlarmRinging)
             Container(
               width: double.infinity,
@@ -638,6 +678,13 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
           color: AppColors.surface,
           child: Column(
             children: [
+              SwitchListTile(
+                title: const Text('Require Command Confirmation'),
+                subtitle: const Text('Ask Confirm / Reject before executing'),
+                value: _service.requireCommandConfirmation,
+                onChanged: _service.setRequireConfirmation,
+              ),
+              const Divider(height: 1),
               SwitchListTile(
                 title: const Text('Mute All Voices'),
                 subtitle: const Text('Silence alarms, reminders & battery alerts'),
