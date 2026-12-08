@@ -359,8 +359,9 @@ class MobileAssistantService extends ChangeNotifier {
     notifyListeners();
 
     await _speech.listen(
-      localeId: 'en_IN',
-      listenFor: const Duration(seconds: 8),
+      listenOptions: SpeechListenOptions(
+        listenMode: ListenMode.confirmation,
+      ),
       onResult: (result) {
         lastSpokenCommand = result.recognizedWords;
         notifyListeners();
@@ -977,7 +978,7 @@ class MobileAssistantService extends ChangeNotifier {
         results.add(DiagnosticResult(
           name: 'Battery Hardware',
           passed: healthOk && (temp as num) < 45,
-          detail: '${temp}°C | ${volt}mV | Health: ${healthOk ? "Good" : "Check"}',
+          detail: '$temp°C | ${volt}mV | Health: ${healthOk ? "Good" : "Check"}',
         ));
 
         final camCount = hw['cameraCount'] ?? 0;

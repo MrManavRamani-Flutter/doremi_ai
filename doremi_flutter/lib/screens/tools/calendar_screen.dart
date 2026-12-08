@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/common_ui.dart';
 
 class GujaratiEnglishCalendarScreen extends StatefulWidget {
   const GujaratiEnglishCalendarScreen({super.key});
@@ -21,6 +22,7 @@ class _GujaratiEnglishCalendarScreenState
   List<Map<String, dynamic>> _monthEvents = [];
   bool _hasCalendarPerm = false;
   bool _loadingEvents = false;
+  String? _calendarError;
 
   static const _enMonths = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -48,11 +50,42 @@ class _GujaratiEnglishCalendarScreenState
     _loadCalendarEvents();
   }
 
-  Future<void> _loadCalendarEvents() async {
-    setState(() => _loadingEvents = true);
-    final status = await Permission.calendarFullAccess.request();
+  Future<void> _loadCalendarEvents({bool promptIfDenied = false}) async {
+    setState(() {
+      _loadingEvents = true;
+      _calendarError = null;
+    });
+    var status = await Permission.calendarFullAccess.status;
+    if (!status.isGranted && promptIfDenied && mounted) {
+      if (status.isPermanentlyDenied) {
+        final open = await AppUi.confirmDialog(
+          context,
+          title: 'Calendar Permission Blocked',
+          message:
+              'Calendar access was permanently denied. Open App Settings -> Permissions -> Calendar -> Allow to sync Google Calendar & Birthdays.',
+          confirmText: 'Open Settings',
+        );
+        if (open) await openAppSettings();
+        status = await Permission.calendarFullAccess.status;
+      } else {
+        final proceed = await AppUi.confirmDialog(
+          context,
+          title: 'Allow Google Calendar Access?',
+          message:
+              'RoyalPixel 36 needs Calendar permission to read your synced Google Calendar events and Birthdays.',
+          confirmText: 'Continue',
+        );
+        if (proceed) {
+          status = await Permission.calendarFullAccess.request();
+        }
+      }
+    } else if (!status.isGranted && !status.isPermanentlyDenied) {
+      status = await Permission.calendarFullAccess.request();
+    }
+
     final granted = status.isGranted;
     List<Map<String, dynamic>> events = [];
+    String? err;
     if (granted) {
       try {
         final raw = await _deviceChannel.invokeListMethod<dynamic>(
@@ -63,13 +96,19 @@ class _GujaratiEnglishCalendarScreenState
           events =
               raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
         }
-      } catch (_) {}
+      } catch (e) {
+        err = 'Calendar query error: $e';
+      }
+    } else if (promptIfDenied) {
+      err = 'Calendar permission status: ${status.name}. Please allow access in Settings.';
     }
+
     if (mounted) {
       setState(() {
         _hasCalendarPerm = granted;
         _monthEvents = events;
         _loadingEvents = false;
+        _calendarError = err;
       });
     }
   }
@@ -166,6 +205,21 @@ class _GujaratiEnglishCalendarScreenState
       body: ListView(
         padding: const EdgeInsets.all(14),
         children: [
+          if (_calendarError != null)
+            Card(
+              color: Colors.redAccent.withValues(alpha: 0.18),
+              margin: const EdgeInsets.only(bottom: 10),
+              child: ListTile(
+                leading: const Icon(Icons.error_outline, color: Colors.redAccent),
+                title: const Text('Calendar Error',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                subtitle: Text(_calendarError!, style: const TextStyle(fontSize: 12)),
+                trailing: TextButton(
+                  onPressed: openAppSettings,
+                  child: const Text('Settings'),
+                ),
+              ),
+            ),
           if (!_hasCalendarPerm)
             Card(
               color: Colors.amber.withValues(alpha: 0.14),
@@ -178,7 +232,7 @@ class _GujaratiEnglishCalendarScreenState
                     'Grant Calendar permission to show Birthdays & Events',
                     style: TextStyle(fontSize: 11)),
                 trailing: FilledButton(
-                  onPressed: _loadCalendarEvents,
+                  onPressed: () => _loadCalendarEvents(promptIfDenied: true),
                   child: const Text('Allow'),
                 ),
               ),

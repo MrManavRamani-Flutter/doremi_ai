@@ -25,3 +25,4 @@
    - Saved Wi-Fi passwords cannot be read directly (viewable via *Settings → Wi-Fi → Share QR*).
    - Silent two-way cellular/Bluetooth call recording is blocked by Android 15 (`CAPTURE_AUDIO_OUTPUT`).
    - Private `/data/data/<pkg>` databases of other apps cannot be scanned.
+

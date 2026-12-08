@@ -1,50 +1,53 @@
 import 'package:flutter/material.dart';
-import 'app_colors.dart';
+import 'theme_manager.dart';
 
 class AppTheme {
-  static ThemeData darkTheme() {
+  static ThemeData buildTheme(AppThemePreset preset, {String fontFamily = 'System'}) {
+    final effectiveFont = fontFamily == 'System' ? null : fontFamily;
     return ThemeData(
       brightness: Brightness.dark,
       useMaterial3: true,
-      scaffoldBackgroundColor: AppColors.background,
-      colorScheme: const ColorScheme.dark(
-        primary: AppColors.gwenPink,
-        secondary: AppColors.gwenCyan,
-        surface: AppColors.surface,
+      fontFamily: effectiveFont,
+      scaffoldBackgroundColor: preset.background,
+      colorScheme: ColorScheme.dark(
+        primary: preset.primary,
+        secondary: preset.secondary,
+        surface: preset.surface,
         error: Colors.redAccent,
       ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: AppColors.surface,
+      appBarTheme: AppBarTheme(
+        backgroundColor: preset.surface,
         elevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
+          fontFamily: effectiveFont,
           fontSize: 18,
           fontWeight: FontWeight.w600,
           color: Colors.white,
         ),
       ),
       cardTheme: CardThemeData(
-        color: AppColors.surface,
+        color: preset.surface,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
+          side: BorderSide(color: preset.secondary.withValues(alpha: 0.14)),
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: AppColors.surface,
+        backgroundColor: preset.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: const Color(0xFF232538),
+        backgroundColor: preset.surface,
         contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13),
-        actionTextColor: AppColors.gwenCyan,
+        actionTextColor: preset.secondary,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: AppColors.background,
+        fillColor: preset.background,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
@@ -53,5 +56,6 @@ class AppTheme {
       ),
     );
   }
-}
 
+  static ThemeData darkTheme() => buildTheme(ThemeManager.presets.first);
+}

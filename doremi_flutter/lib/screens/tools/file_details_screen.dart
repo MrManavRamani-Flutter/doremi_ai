@@ -378,3 +378,4 @@ class FolderExplorerScreen extends StatelessWidget {
     );
   }
 }
+

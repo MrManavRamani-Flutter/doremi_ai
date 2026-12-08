@@ -12,6 +12,7 @@ import 'tools/contacts_dialer_screen.dart';
 import 'tools/file_doc_reader_screen.dart';
 import 'tools/media_camera_screen.dart';
 import 'tools/system_tools_screen.dart';
+import 'tools/theme_studio_screen.dart';
 import 'tools/trash_bin_screen.dart';
 
 class OmniOsShell extends StatefulWidget {
@@ -77,7 +78,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
   }
 
   Future<void> _grantAllPermissions() async {
-    await [
+    final statuses = await [
       Permission.photos,
       Permission.videos,
       Permission.audio,
@@ -88,6 +89,18 @@ class _OmniOsShellState extends State<OmniOsShell> {
       Permission.bluetoothConnect,
     ].request();
     await _checkPermissions();
+    final permDenied = statuses.values.any((s) => s.isPermanentlyDenied);
+    if (permDenied && mounted) {
+      final open = await AppUi.confirmDialog(
+        context,
+        title: 'Some Permissions Blocked',
+        message:
+            'One or more permissions are permanently denied. Open App Settings -> Permissions to enable them.',
+        confirmText: 'Open Settings',
+      );
+      if (open) await openAppSettings();
+      await _checkPermissions();
+    }
     if (!_hasAllFiles && mounted) {
       final open = await AppUi.confirmDialog(
         context,
@@ -185,6 +198,11 @@ class _OmniOsShellState extends State<OmniOsShell> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Theme & Font Studio',
+            icon: const Icon(Icons.palette_outlined, color: AppColors.gwenPink),
+            onPressed: () => _push(const ThemeStudioScreen()),
+          ),
           IconButton(
             tooltip: 'Trash / Recycle Bin',
             icon: const Icon(Icons.delete_sweep_outlined, color: Colors.amber),
@@ -387,6 +405,18 @@ class _OmniOsShellState extends State<OmniOsShell> {
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              if (_service.isRunningDiagnostics)
+                const LinearProgressIndicator(minHeight: 4)
+              else
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: (_service.batteryLevel / 100.0).clamp(0.0, 1.0),
+                    minHeight: 5,
+                    backgroundColor: Colors.white12,
+                  ),
+                ),
               const SizedBox(height: 12),
               Row(
                 children: [
@@ -667,6 +697,25 @@ class _OmniOsShellState extends State<OmniOsShell> {
         const SizedBox(height: 12),
         const Padding(
           padding: EdgeInsets.only(left: 4, bottom: 6),
+          child: Text('APPEARANCE & THEMES',
+              style: TextStyle(
+                  fontSize: 11,
+                  letterSpacing: 1.1,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.gwenCyan)),
+        ),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.palette_outlined, color: AppColors.gwenPink),
+            title: const Text('Theme & Font Studio (20 Themes)'),
+            subtitle: const Text('Colors, Font Families, Font Sizes & Animations'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _push(const ThemeStudioScreen()),
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 6),
           child: Text('WIDGET & QUICK ACCESS',
               style: TextStyle(
                   fontSize: 11,
@@ -854,7 +903,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
         ),
         const SizedBox(height: 14),
         const Center(
-          child: Text('RoyalPixel 36 v1.0.0 (Build 27)',
+          child: Text('RoyalPixel 36 v2.0.0 (Build 28)',
               style: TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],
