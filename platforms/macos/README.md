@@ -7,3 +7,4 @@
 cd doremi_flutter
 flutter run -d macos
 ```
+

@@ -116,3 +116,4 @@ jobs:
             release-artifacts/android-apk/app-release.apk
             release-artifacts/ios-app/RoyalPixel36-iOS.zip
             release-artifacts/macos-app/RoyalPixel36-macOS.zip
+
