@@ -852,7 +852,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
         ),
         const SizedBox(height: 14),
         const Center(
-          child: Text('OmniOS v6.1.0+23',
+          child: Text('OmniOS v1.0.0 (Build 24)',
               style: TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],
