@@ -70,7 +70,8 @@ class _IssueQueueScreenState extends State<IssueQueueScreen> {
                 );
                 if (ok) {
                   await _logger.clearAll();
-                  if (mounted) AppUi.showSnack(context, 'Issue queue cleared');
+                  if (!context.mounted) return;
+                  AppUi.showSnack(context, 'Issue queue cleared');
                 }
               },
             ),

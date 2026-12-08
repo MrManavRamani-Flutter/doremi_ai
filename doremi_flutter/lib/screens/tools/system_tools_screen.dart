@@ -534,23 +534,46 @@ class _OfflineTranslatorScreenState extends State<OfflineTranslatorScreen> {
   static const Map<String, Map<String, String>> _phrasebook = {
     'hello': {'Gujarati': 'નમસ્તે', 'Hindi': 'नमस्ते', 'English': 'Hello'},
     'good morning': {'Gujarati': 'સુપ્રભાત', 'Hindi': 'सुप्रभात', 'English': 'Good morning'},
+    'good afternoon': {'Gujarati': 'શુભ બપોર', 'Hindi': 'शुभ दोपहर', 'English': 'Good afternoon'},
+    'good evening': {'Gujarati': 'શુભ સાંજ', 'Hindi': 'शुभ संध्या', 'English': 'Good evening'},
+    'good night': {'Gujarati': 'શુભ રાત્રી', 'Hindi': 'शुभ रात्रि', 'English': 'Good night'},
     'how are you': {'Gujarati': 'તમે કેમ છો?', 'Hindi': 'आप कैसे हैं?', 'English': 'How are you?'},
+    'i am fine': {'Gujarati': 'હું મજામાં છું', 'Hindi': 'मैं ठीक हूँ', 'English': 'I am fine'},
     'thank you': {'Gujarati': 'આભાર', 'Hindi': 'धन्यवाद', 'English': 'Thank you'},
+    'welcome': {'Gujarati': 'સ્વાગત છે', 'Hindi': 'स्वागत है', 'English': 'Welcome'},
+    'what is your name': {'Gujarati': 'તમારું નામ શું છે?', 'Hindi': 'आपका नाम क्या है?', 'English': 'What is your name?'},
+    'where are you': {'Gujarati': 'તમે ક્યાં છો?', 'Hindi': 'आप कहाँ हैं?', 'English': 'Where are you?'},
+    'i need help': {'Gujarati': 'મને મદદ જોઈએ છે', 'Hindi': 'मुझे मदद चाहिए', 'English': 'I need help'},
+    'call me': {'Gujarati': 'મને કૉલ કરો', 'Hindi': 'मुझे कॉल करें', 'English': 'Call me'},
+    'open settings': {'Gujarati': 'સેટિંગ્સ ખોલો', 'Hindi': 'सेटिंग्स खोलें', 'English': 'Open settings'},
+    'set alarm': {'Gujarati': 'એલાર્મ સેટ કરો', 'Hindi': 'अलार्म सेट करें', 'English': 'Set alarm'},
+    'no internet': {'Gujarati': 'ઇન્ટરનેટ નથી', 'Hindi': 'इंटरनेट नहीं है', 'English': 'No internet'},
     'water': {'Gujarati': 'પાણી', 'Hindi': 'पानी', 'English': 'Water'},
     'food': {'Gujarati': 'ભોજન', 'Hindi': 'खाना', 'English': 'Food'},
     'help': {'Gujarati': 'મદદ', 'Hindi': 'मदद', 'English': 'Help'},
     'home': {'Gujarati': 'ઘર', 'Hindi': 'घर', 'English': 'Home'},
     'time': {'Gujarati': 'સમય', 'Hindi': 'समय', 'English': 'Time'},
+    'today': {'Gujarati': 'આજે', 'Hindi': 'आज', 'English': 'Today'},
+    'tomorrow': {'Gujarati': 'આવતીકાલે', 'Hindi': 'कल', 'English': 'Tomorrow'},
     'battery': {'Gujarati': 'બેટરી', 'Hindi': 'बैटरी', 'English': 'Battery'},
     'alarm': {'Gujarati': 'એલાર્મ', 'Hindi': 'अलार्म', 'English': 'Alarm'},
     'call': {'Gujarati': 'કૉલ કરો', 'Hindi': 'कॉल करें', 'English': 'Call'},
     'stop': {'Gujarati': 'રોકો', 'Hindi': 'रुको', 'English': 'Stop'},
+    'start': {'Gujarati': 'શરૂ કરો', 'Hindi': 'शुरू करें', 'English': 'Start'},
     'yes': {'Gujarati': 'હા', 'Hindi': 'हाँ', 'English': 'Yes'},
     'no': {'Gujarati': 'ના', 'Hindi': 'नहीं', 'English': 'No'},
     'ok': {'Gujarati': 'બરાબર', 'Hindi': 'ठीक है', 'English': 'OK'},
     'please': {'Gujarati': 'કૃપા કરીને', 'Hindi': 'कृपया', 'English': 'Please'},
     'sorry': {'Gujarati': 'માફ કરશો', 'Hindi': 'माफ़ कीजिए', 'English': 'Sorry'},
-    'good night': {'Gujarati': 'શુભ રાત્રી', 'Hindi': 'शुभ रात्रि', 'English': 'Good night'},
+    'my': {'Gujarati': 'મારું', 'Hindi': 'मेरा', 'English': 'My'},
+    'your': {'Gujarati': 'તમારું', 'Hindi': 'आपका', 'English': 'Your'},
+    'name': {'Gujarati': 'નામ', 'Hindi': 'नाम', 'English': 'Name'},
+    'phone': {'Gujarati': 'ફોન', 'Hindi': 'फ़ोन', 'English': 'Phone'},
+    'file': {'Gujarati': 'ફાઇલ', 'Hindi': 'फ़ाइल', 'English': 'File'},
+    'folder': {'Gujarati': 'ફોલ્ડર', 'Hindi': 'फ़ोल्डर', 'English': 'Folder'},
+    'photo': {'Gujarati': 'ફોટો', 'Hindi': 'फ़ोटो', 'English': 'Photo'},
+    'video': {'Gujarati': 'વિડિઓ', 'Hindi': 'वीडियो', 'English': 'Video'},
+    'music': {'Gujarati': 'સંગીત', 'Hindi': 'संगीत', 'English': 'Music'},
   };
 
   void _translate() {
@@ -560,10 +583,19 @@ class _OfflineTranslatorScreenState extends State<OfflineTranslatorScreen> {
       setState(() => _translated = _phrasebook[text]![_targetLang]!);
       return;
     }
-    // Word-by-word offline lookup
-    final words = text.split(RegExp(r'\s+'));
+    // Phrase-first + word-by-word 100% offline lookup
+    var result = text;
+    final sortedKeys = _phrasebook.keys.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    for (final key in sortedKeys) {
+      if (key.contains(' ') && result.contains(key)) {
+        result = result.replaceAll(key, _phrasebook[key]![_targetLang]!);
+      }
+    }
+    final words = result.split(RegExp(r'\s+'));
     final mapped = words.map((w) {
-      if (_phrasebook.containsKey(w)) return _phrasebook[w]![_targetLang]!;
+      final clean = w.replaceAll(RegExp(r'[^\w]'), '');
+      if (_phrasebook.containsKey(clean)) return _phrasebook[clean]![_targetLang]!;
       return w;
     }).join(' ');
     setState(() => _translated = mapped);

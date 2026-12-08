@@ -96,6 +96,61 @@ class MainActivity : FlutterActivity() {
                             result.success(false)
                         }
                     }
+                    "scheduleNativeAlarm" -> {
+                        val id = call.argument<String>("id") ?: ""
+                        val hour = call.argument<Int>("hour") ?: 7
+                        val minute = call.argument<Int>("minute") ?: 0
+                        val label = call.argument<String>("label") ?: "Wake up!"
+                        val alarmId = id.hashCode()
+                        val alarmManager = getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+                        val intent = Intent(this, AlarmReceiver::class.java).apply {
+                            putExtra("alarmId", alarmId)
+                            putExtra("label", label)
+                        }
+                        val pending = android.app.PendingIntent.getBroadcast(
+                            this,
+                            alarmId,
+                            intent,
+                            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                        )
+                        val cal = java.util.Calendar.getInstance().apply {
+                            set(java.util.Calendar.HOUR_OF_DAY, hour)
+                            set(java.util.Calendar.MINUTE, minute)
+                            set(java.util.Calendar.SECOND, 0)
+                            set(java.util.Calendar.MILLISECOND, 0)
+                            if (timeInMillis <= System.currentTimeMillis()) {
+                                add(java.util.Calendar.DAY_OF_YEAR, 1)
+                            }
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            alarmManager.setExactAndAllowWhileIdle(
+                                android.app.AlarmManager.RTC_WAKEUP,
+                                cal.timeInMillis,
+                                pending
+                            )
+                        } else {
+                            alarmManager.setExact(
+                                android.app.AlarmManager.RTC_WAKEUP,
+                                cal.timeInMillis,
+                                pending
+                            )
+                        }
+                        result.success(true)
+                    }
+                    "cancelNativeAlarm" -> {
+                        val id = call.argument<String>("id") ?: ""
+                        val alarmId = id.hashCode()
+                        val alarmManager = getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+                        val intent = Intent(this, AlarmReceiver::class.java)
+                        val pending = android.app.PendingIntent.getBroadcast(
+                            this,
+                            alarmId,
+                            intent,
+                            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                        )
+                        alarmManager.cancel(pending)
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }

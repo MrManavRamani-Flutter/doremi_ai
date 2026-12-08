@@ -769,15 +769,36 @@ class MobileAssistantService extends ChangeNotifier {
     }
   }
 
+  Future<void> _syncNativeAlarm(AlarmItem alarm) async {
+    try {
+      if (alarm.enabled) {
+        await _widgetChannel.invokeMethod('scheduleNativeAlarm', {
+          'id': alarm.id,
+          'hour': alarm.hour,
+          'minute': alarm.minute,
+          'label': alarm.label,
+        });
+      } else {
+        await _widgetChannel.invokeMethod('cancelNativeAlarm', {'id': alarm.id});
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _cancelNativeAlarm(String id) async {
+    try {
+      await _widgetChannel.invokeMethod('cancelNativeAlarm', {'id': id});
+    } catch (_) {}
+  }
+
   Future<void> addAlarm(int hour, int minute, String label) async {
-    alarms.add(
-      AlarmItem(
-        id: DateTime.now().millisecondsSinceEpoch.toString(),
-        hour: hour,
-        minute: minute,
-        label: label.isEmpty ? 'Wake up!' : label,
-      ),
+    final alarm = AlarmItem(
+      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      hour: hour,
+      minute: minute,
+      label: label.isEmpty ? 'Wake up!' : label,
     );
+    alarms.add(alarm);
+    await _syncNativeAlarm(alarm);
     await _saveData();
     notifyListeners();
   }
@@ -792,6 +813,7 @@ class MobileAssistantService extends ChangeNotifier {
         label: label.isEmpty ? 'Wake up!' : label,
         enabled: alarms[idx].enabled,
       );
+      await _syncNativeAlarm(alarms[idx]);
       await _saveData();
       notifyListeners();
     }
@@ -801,6 +823,7 @@ class MobileAssistantService extends ChangeNotifier {
     final idx = alarms.indexWhere((a) => a.id == id);
     if (idx != -1) {
       alarms[idx].enabled = !alarms[idx].enabled;
+      await _syncNativeAlarm(alarms[idx]);
       await _saveData();
       notifyListeners();
     }
@@ -810,6 +833,7 @@ class MobileAssistantService extends ChangeNotifier {
     final idx = alarms.indexWhere((a) => a.id == id);
     if (idx != -1) {
       final removed = alarms.removeAt(idx);
+      await _cancelNativeAlarm(removed.id);
       deletedAlarms.insert(0, removed);
       if (deletedAlarms.length > 25) deletedAlarms.removeLast();
       await _saveData();
@@ -822,6 +846,7 @@ class MobileAssistantService extends ChangeNotifier {
     if (idx != -1) {
       final restored = deletedAlarms.removeAt(idx);
       alarms.add(restored);
+      await _syncNativeAlarm(restored);
       await _saveData();
       notifyListeners();
     }

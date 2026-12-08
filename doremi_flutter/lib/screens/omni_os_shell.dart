@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/mobile_assistant_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/theme_manager.dart';
@@ -49,6 +51,36 @@ class _OmniOsShellState extends State<OmniOsShell> {
     _themeMgr.addListener(_onUpdate);
     _checkPermissions();
     _syncBgRecorderState();
+    _archiveRecentCallLogsOnStartup();
+  }
+
+  Future<void> _archiveRecentCallLogsOnStartup() async {
+    try {
+      if (!await Permission.phone.isGranted) return;
+      final prefs = await SharedPreferences.getInstance();
+      final archivedRaw = prefs.getString('archived_call_logs_v1');
+      final Map<String, Map<String, dynamic>> merged = {};
+      if (archivedRaw != null) {
+        for (final e in jsonDecode(archivedRaw) as List<dynamic>) {
+          final m = Map<String, dynamic>.from(e as Map);
+          m['archived'] = true;
+          merged['${m['number']}_${m['dateMs']}'] = m;
+        }
+      }
+      final raw = await _deviceChannel.invokeListMethod<dynamic>('getCallLogs');
+      if (raw != null) {
+        for (final e in raw) {
+          final m = Map<String, dynamic>.from(e as Map);
+          m['archived'] = false;
+          merged['${m['number']}_${m['dateMs']}'] = m;
+        }
+      }
+      final sorted = merged.values.toList()
+        ..sort((a, b) =>
+            ((b['dateMs'] as num?) ?? 0).compareTo((a['dateMs'] as num?) ?? 0));
+      if (sorted.length > 500) sorted.removeRange(500, sorted.length);
+      await prefs.setString('archived_call_logs_v1', jsonEncode(sorted));
+    } catch (_) {}
   }
 
   Future<void> _syncBgRecorderState() async {
@@ -732,7 +764,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
                       color: activePreset.accent.withValues(alpha: 0.18),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Text('v2.5.0',
+                    child: Text('v2.6.0',
                         style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
@@ -1257,7 +1289,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
         const SizedBox(height: 14),
         ],
         Center(
-          child: Text('${_themeMgr.appName} v2.5.0 (Build 33)',
+          child: Text('${_themeMgr.appName} v2.6.0 (Build 34)',
               style: const TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],
