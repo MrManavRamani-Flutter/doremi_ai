@@ -854,7 +854,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
         ),
         const SizedBox(height: 14),
         const Center(
-          child: Text('RoyalPixel 36 v1.0.0 (Build 26)',
+          child: Text('RoyalPixel 36 v1.0.0 (Build 27)',
               style: TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],

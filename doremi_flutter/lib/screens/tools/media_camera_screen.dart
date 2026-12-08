@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
+import 'file_details_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -249,7 +250,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
   void _openVideoPlayer(int index) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => _VideoPlayerPage(videos: _videos, initialIndex: index),
+        builder: (_) => VideoPlayerScreen(videos: _videos, initialIndex: index),
       ),
     );
   }
@@ -396,11 +397,9 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                         }
                       },
                       onTap: () {
-                        showDialog(
-                          context: context,
-                          builder: (_) => Dialog(
-                            backgroundColor: Colors.black,
-                            child: InteractiveViewer(child: Image.file(File(p))),
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => FileDetailsScreen(filePath: p),
                           ),
                         );
                       },
@@ -546,29 +545,46 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                     ),
                     title: Text(_tracks[idx]['name'] ?? '',
                         maxLines: 1, overflow: TextOverflow.ellipsis),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                      onPressed: () async {
-                        final ok = await AppUi.confirmDialog(
-                          context,
-                          title: 'Remove Audio?',
-                          message: 'Move "${_tracks[idx]['name']}" to Trash?',
-                          confirmText: 'Delete',
-                          isDestructive: true,
-                        );
-                        if (!ok || !mounted) return;
-                        final removed = _tracks.removeAt(idx);
-                        await _saveMedia();
-                        await _moveToMediaTrash({
-                          'type': 'audio',
-                          'name': removed['name'],
-                          'path': removed['path'],
-                        });
-                        if (mounted) {
-                          setState(() {});
-                          AppUi.showSnack(context, 'Moved audio to Trash');
-                        }
-                      },
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'File Details',
+                          icon: const Icon(Icons.info_outline,
+                              color: AppColors.gwenCyan),
+                          onPressed: () {
+                            Navigator.of(context).push(MaterialPageRoute(
+                              builder: (_) => FileDetailsScreen(
+                                  filePath: _tracks[idx]['path']!),
+                            ));
+                          },
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline,
+                              color: Colors.redAccent),
+                          onPressed: () async {
+                            final ok = await AppUi.confirmDialog(
+                              context,
+                              title: 'Remove Audio?',
+                              message: 'Move "${_tracks[idx]['name']}" to Trash?',
+                              confirmText: 'Delete',
+                              isDestructive: true,
+                            );
+                            if (!ok || !mounted) return;
+                            final removed = _tracks.removeAt(idx);
+                            await _saveMedia();
+                            await _moveToMediaTrash({
+                              'type': 'audio',
+                              'name': removed['name'],
+                              'path': removed['path'],
+                            });
+                            if (mounted) {
+                              setState(() {});
+                              AppUi.showSnack(context, 'Moved audio to Trash');
+                            }
+                          },
+                        ),
+                      ],
                     ),
                     onTap: () => _playTrack(idx),
                   ),
@@ -627,29 +643,46 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 11)),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                        onPressed: () async {
-                          final ok = await AppUi.confirmDialog(
-                            context,
-                            title: 'Remove Video?',
-                            message: 'Move "${v['name']}" to Trash?',
-                            confirmText: 'Delete',
-                            isDestructive: true,
-                          );
-                          if (!ok || !mounted) return;
-                          final removed = _videos.removeAt(idx);
-                          await _saveMedia();
-                          await _moveToMediaTrash({
-                            'type': 'video',
-                            'name': removed['name'],
-                            'path': removed['path'],
-                          });
-                          if (mounted) {
-                            setState(() {});
-                            AppUi.showSnack(context, 'Moved video to Trash');
-                          }
-                        },
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'File Details',
+                            icon: const Icon(Icons.info_outline,
+                                color: AppColors.gwenCyan),
+                            onPressed: () {
+                              Navigator.of(context).push(MaterialPageRoute(
+                                builder: (_) =>
+                                    FileDetailsScreen(filePath: v['path']!),
+                              ));
+                            },
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline,
+                                color: Colors.redAccent),
+                            onPressed: () async {
+                              final ok = await AppUi.confirmDialog(
+                                context,
+                                title: 'Remove Video?',
+                                message: 'Move "${v['name']}" to Trash?',
+                                confirmText: 'Delete',
+                                isDestructive: true,
+                              );
+                              if (!ok || !mounted) return;
+                              final removed = _videos.removeAt(idx);
+                              await _saveMedia();
+                              await _moveToMediaTrash({
+                                'type': 'video',
+                                'name': removed['name'],
+                                'path': removed['path'],
+                              });
+                              if (mounted) {
+                                setState(() {});
+                                AppUi.showSnack(context, 'Moved video to Trash');
+                              }
+                            },
+                          ),
+                        ],
                       ),
                       onTap: () => _openVideoPlayer(idx),
                     );
@@ -716,16 +749,16 @@ class _VideoThumbWidgetState extends State<_VideoThumbWidget> {
   }
 }
 
-class _VideoPlayerPage extends StatefulWidget {
+class VideoPlayerScreen extends StatefulWidget {
   final List<Map<String, String>> videos;
   final int initialIndex;
-  const _VideoPlayerPage({required this.videos, required this.initialIndex});
+  const VideoPlayerScreen({super.key, required this.videos, required this.initialIndex});
 
   @override
-  State<_VideoPlayerPage> createState() => _VideoPlayerPageState();
+  State<VideoPlayerScreen> createState() => _VideoPlayerScreenState();
 }
 
-class _VideoPlayerPageState extends State<_VideoPlayerPage> {
+class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   VideoPlayerController? _controller;
   late int _currentIndex;
   bool _ready = false;

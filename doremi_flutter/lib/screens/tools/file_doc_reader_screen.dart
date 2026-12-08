@@ -7,10 +7,16 @@ import 'package:flutter/services.dart';
 import 'package:xml/xml.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/common_ui.dart';
+import 'file_details_screen.dart';
 
 class FileDocReaderScreen extends StatefulWidget {
   final String initialMode; // 'all', 'pdf', 'doc', 'ppt', 'zip'
-  const FileDocReaderScreen({super.key, this.initialMode = 'all'});
+  final String? initialFilePath;
+  const FileDocReaderScreen({
+    super.key,
+    this.initialMode = 'all',
+    this.initialFilePath,
+  });
 
   @override
   State<FileDocReaderScreen> createState() => _FileDocReaderScreenState();
@@ -19,6 +25,16 @@ class FileDocReaderScreen extends StatefulWidget {
 class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
   static const _deviceChannel =
       MethodChannel('com.doremi.doremi_flutter/device');
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialFilePath != null) {
+      final path = widget.initialFilePath!;
+      final name = File(path).uri.pathSegments.last;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openFile(path, name));
+    }
+  }
 
   String? _filePath;
   String? _fileName;
@@ -413,6 +429,20 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                                                   overflow: TextOverflow.ellipsis,
                                                   style: const TextStyle(
                                                       fontSize: 11)),
+                                              trailing: IconButton(
+                                                tooltip: 'Details & Location',
+                                                icon: const Icon(Icons.info_outline,
+                                                    color: AppColors.gwenCyan),
+                                                onPressed: () {
+                                                  Navigator.of(context).push(
+                                                    MaterialPageRoute(
+                                                      builder: (_) =>
+                                                          FileDetailsScreen(
+                                                              filePath: path),
+                                                    ),
+                                                  );
+                                                },
+                                              ),
                                               onTap: () => _openFile(path, name),
                                             );
                                           },

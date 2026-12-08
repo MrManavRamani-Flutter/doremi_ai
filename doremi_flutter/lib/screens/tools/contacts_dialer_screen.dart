@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../theme/app_colors.dart';
 
@@ -38,16 +40,129 @@ class _ContactsDialerScreenState extends State<ContactsDialerScreen>
   Future<void> _loadCallLogs() async {
     setState(() => _loadingLogs = true);
     await Permission.phone.request();
+    final prefs = await SharedPreferences.getInstance();
+    final archivedRaw = prefs.getString('archived_call_logs_v1');
+    final Map<String, Map<String, dynamic>> merged = {};
+
+    if (archivedRaw != null) {
+      for (final e in jsonDecode(archivedRaw) as List<dynamic>) {
+        final m = Map<String, dynamic>.from(e as Map);
+        m['archived'] = true;
+        final key = '${m['number']}_${m['dateMs']}';
+        merged[key] = m;
+      }
+    }
+
     try {
       final raw = await _deviceChannel.invokeListMethod<dynamic>('getCallLogs');
-      if (raw != null && mounted) {
-        setState(() {
-          _callLogs =
-              raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        });
+      if (raw != null) {
+        for (final e in raw) {
+          final m = Map<String, dynamic>.from(e as Map);
+          m['archived'] = false;
+          final key = '${m['number']}_${m['dateMs']}';
+          merged[key] = m;
+        }
       }
     } catch (_) {}
-    if (mounted) setState(() => _loadingLogs = false);
+
+    final sorted = merged.values.toList()
+      ..sort((a, b) =>
+          ((b['dateMs'] as num?) ?? 0).compareTo((a['dateMs'] as num?) ?? 0));
+    if (sorted.length > 500) sorted.removeRange(500, sorted.length);
+    await prefs.setString('archived_call_logs_v1', jsonEncode(sorted));
+
+    if (mounted) {
+      setState(() {
+        _callLogs = sorted;
+        _loadingLogs = false;
+      });
+    }
+  }
+
+  String _normNum(String n) => n.replaceAll(RegExp(r'[^0-9+]'), '');
+
+  void _openContactTimeline(String title, String number) {
+    final norm = _normNum(number);
+    final matches = _callLogs.where((c) {
+      final cn = _normNum(c['number'] as String? ?? '');
+      if (norm.length >= 7 && cn.length >= 7) {
+        return cn.endsWith(norm.substring(norm.length - 7)) ||
+            norm.endsWith(cn.substring(cn.length - 7));
+      }
+      return cn == norm && norm.isNotEmpty;
+    }).toList();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.72,
+        builder: (_, scrollCtrl) => Column(
+          children: [
+            ListTile(
+              title: Text(title,
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+              subtitle: Text('$number • ${matches.length} total calls (Live + Archived)'),
+              trailing: IconButton(
+                icon: const Icon(Icons.call, color: AppColors.gwenEmerald),
+                onPressed: () => _callNumber(number),
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: matches.isEmpty
+                  ? const Center(child: Text('No call records found for this number.'))
+                  : ListView.builder(
+                      controller: scrollCtrl,
+                      itemCount: matches.length,
+                      itemBuilder: (_, i) {
+                        final m = matches[i];
+                        final startMs = (m['dateMs'] as num?)?.toInt() ?? 0;
+                        final durSec = (m['durationSec'] as num?)?.toInt() ?? 0;
+                        final start = DateTime.fromMillisecondsSinceEpoch(startMs);
+                        final end = DateTime.fromMillisecondsSinceEpoch(
+                            startMs + durSec * 1000);
+                        final isArchived = m['archived'] == true;
+                        final type = m['type'] as String? ?? 'Other';
+
+                        String fmtT(DateTime d) =>
+                            '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}:${d.second.toString().padLeft(2, '0')}';
+
+                        return ListTile(
+                          leading: Icon(
+                            type == 'Incoming'
+                                ? Icons.call_received
+                                : type == 'Outgoing'
+                                    ? Icons.call_made
+                                    : Icons.call_missed,
+                            color: type == 'Missed' || type == 'Rejected'
+                                ? Colors.redAccent
+                                : AppColors.gwenCyan,
+                          ),
+                          title: Text(
+                            '$type • ${start.day.toString().padLeft(2, '0')}/${start.month.toString().padLeft(2, '0')}/${start.year}',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            'Start: ${fmtT(start)}  →  End: ${fmtT(end)}\nDuration: ${durSec ~/ 60}m ${durSec % 60}s',
+                          ),
+                          isThreeLine: true,
+                          trailing: isArchived
+                              ? const Chip(
+                                  label: Text('Archived',
+                                      style: TextStyle(fontSize: 10)),
+                                )
+                              : null,
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _loadContacts() async {
@@ -275,6 +390,10 @@ class _ContactsDialerScreenState extends State<ContactsDialerScreen>
                 ),
                 title: Text(c.displayName ?? 'Unnamed'),
                 subtitle: Text(phone),
+                onTap: c.phones.isNotEmpty
+                    ? () => _openContactTimeline(
+                        c.displayName ?? phone, phone)
+                    : null,
                 trailing: c.phones.isNotEmpty
                     ? IconButton(
                         icon: const Icon(Icons.call,
@@ -336,10 +455,12 @@ class _ContactsDialerScreenState extends State<ContactsDialerScreen>
                   ? AppColors.gwenEmerald
                   : AppColors.gwenCyan;
 
+          final isArchived = c['archived'] == true;
           return ListTile(
             leading: Icon(icon, color: color),
             title: Text(name),
-            subtitle: Text('$type • $timeStr • ${durSec}s'),
+            subtitle: Text('$type • $timeStr • ${durSec}s${isArchived ? " (Archived)" : ""}'),
+            onTap: () => _openContactTimeline(name, number),
             trailing: IconButton(
               icon: const Icon(Icons.call, color: AppColors.gwenEmerald),
               onPressed: () => _callNumber(number),
