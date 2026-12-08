@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/common_ui.dart';
 
 class CalculatorScreen extends StatefulWidget {
   const CalculatorScreen({super.key});
@@ -126,6 +128,14 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
         backgroundColor: AppColors.surface,
         title: const Text('Calculator Master'),
         actions: [
+          IconButton(
+            tooltip: 'Copy Result',
+            icon: const Icon(Icons.copy, size: 20),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: _result));
+              AppUi.showSnack(context, 'Copied $_result');
+            },
+          ),
           if (_history.isNotEmpty)
             IconButton(
               icon: const Icon(Icons.history),
@@ -133,11 +143,35 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                 showModalBottomSheet(
                   context: context,
                   backgroundColor: AppColors.surface,
-                  builder: (_) => ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: _history
-                        .map((h) => ListTile(title: Text(h)))
-                        .toList(),
+                  builder: (ctx) => Column(
+                    children: [
+                      ListTile(
+                        title: const Text('History',
+                            style: TextStyle(fontWeight: FontWeight.bold)),
+                        trailing: TextButton(
+                          onPressed: () {
+                            setState(() => _history.clear());
+                            Navigator.pop(ctx);
+                          },
+                          child: const Text('Clear'),
+                        ),
+                      ),
+                      Expanded(
+                        child: ListView(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          children: _history
+                              .map((h) => ListTile(
+                                    title: Text(h),
+                                    onTap: () {
+                                      final eq = h.split('=').last.trim();
+                                      setState(() => _expr = eq);
+                                      Navigator.pop(ctx);
+                                    },
+                                  ))
+                              .toList(),
+                        ),
+                      ),
+                    ],
                   ),
                 );
               },

@@ -311,3 +311,4 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
     );
   }
 }
+

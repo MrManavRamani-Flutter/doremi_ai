@@ -611,23 +611,45 @@ class _OfflineTranslatorScreenState extends State<OfflineTranslatorScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _translate,
-            icon: const Icon(Icons.translate),
-            label: const Text('Translate Offline'),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _translate,
+                  icon: const Icon(Icons.translate),
+                  label: const Text('Translate Offline'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.outlined(
+                tooltip: 'Clear',
+                onPressed: () => setState(() {
+                  _inputCtrl.clear();
+                  _translated = '';
+                }),
+                icon: const Icon(Icons.clear),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           if (_translated.isNotEmpty)
             Card(
               color: AppColors.surface,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: SelectableText(
+              child: ListTile(
+                contentPadding: const EdgeInsets.all(16),
+                title: SelectableText(
                   _translated,
                   style: const TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.bold,
                       color: AppColors.gwenCyan),
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.copy),
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: _translated));
+                    AppUi.showSnack(context, 'Translation copied!');
+                  },
                 ),
               ),
             ),

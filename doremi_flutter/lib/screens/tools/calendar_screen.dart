@@ -83,6 +83,19 @@ class _GujaratiEnglishCalendarScreenState
       appBar: AppBar(
         backgroundColor: AppColors.surface,
         title: const Text('Gujarati + English Calendar'),
+        actions: [
+          TextButton.icon(
+            onPressed: () {
+              final now = DateTime.now();
+              setState(() {
+                _focusedMonth = DateTime(now.year, now.month);
+                _selectedDate = now;
+              });
+            },
+            icon: const Icon(Icons.today, size: 18),
+            label: const Text('Today'),
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -113,7 +126,8 @@ class _GujaratiEnglishCalendarScreenState
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'વાર: ${guInfo['weekday']}',
+                    'વાર: ${guInfo['weekday']}'
+                    '${guInfo['tithi'] == 'પૂનમ' ? '  •  🌕 પૂનમ (Poonam)' : guInfo['tithi'] == 'અમાસ' ? '  •  🌑 અમાસ (Amas)' : guInfo['tithi'] == 'અગિયારસ' ? '  •  ✨ એકાદશી (Ekadashi)' : ''}',
                     style: const TextStyle(color: Colors.white70),
                   ),
                 ],

@@ -662,58 +662,197 @@ class _OmniOsShellState extends State<OmniOsShell> {
             ),
           ),
         ),
-        const SizedBox(height: 10),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.widgets_outlined, color: AppColors.gwenPink),
-            title: const Text('Pin OmniOS Home Widget'),
-            trailing: FilledButton(
-              onPressed: () async {
-                final ok =
-                    await _widgetChannel.invokeMethod<bool>('pinWidget') ??
-                        false;
-                if (mounted) {
-                  AppUi.showSnack(
-                      context,
-                      ok
-                          ? 'Confirm widget on Home Screen!'
-                          : 'Long press Home Screen -> Widgets -> OmniOS.');
-                }
-              },
-              child: const Text('Pin'),
-            ),
-          ),
+        const SizedBox(height: 12),
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 6),
+          child: Text('WIDGET & QUICK ACCESS',
+              style: TextStyle(
+                  fontSize: 11,
+                  letterSpacing: 1.1,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.gwenCyan)),
         ),
-        const SizedBox(height: 10),
         Card(
           child: Column(
             children: [
-              SwitchListTile(
-                title: const Text('Require Command Confirmation'),
-                value: _service.requireCommandConfirmation,
-                onChanged: _service.setRequireConfirmation,
-              ),
-              const Divider(height: 1),
-              SwitchListTile(
-                title: const Text('Mute Voice Output'),
-                value: _service.isMuted,
-                onChanged: (_) => _service.toggleMute(),
+              ListTile(
+                leading: const Icon(Icons.widgets_outlined, color: AppColors.gwenPink),
+                title: const Text('Pin OmniOS Home Widget'),
+                subtitle: const Text('Battery, Check, Stop & Voice on desktop'),
+                trailing: FilledButton(
+                  onPressed: () async {
+                    final ok =
+                        await _widgetChannel.invokeMethod<bool>('pinWidget') ??
+                            false;
+                    if (mounted) {
+                      AppUi.showSnack(
+                          context,
+                          ok
+                              ? 'Confirm widget on Home Screen!'
+                              : 'Long press Home Screen -> Widgets -> OmniOS.');
+                    }
+                  },
+                  child: const Text('Pin'),
+                ),
               ),
               const Divider(height: 1),
               ListTile(
-                title: Text(
-                    'Battery Status: ${_service.batteryLevel}% (${_service.batteryState.name})'),
+                leading: const Icon(Icons.refresh, color: AppColors.gwenCyan),
+                title: const Text('Refresh Live Widget Now'),
                 trailing: TextButton(
-                  onPressed: _service.announceBatteryNow,
-                  child: const Text('Announce'),
+                  onPressed: () async {
+                    await _service.refreshHomeWidget();
+                    if (mounted) AppUi.showSnack(context, 'Widget refreshed!');
+                  },
+                  child: const Text('Refresh'),
                 ),
               ),
             ],
           ),
         ),
         const SizedBox(height: 12),
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 6),
+          child: Text('VOICE & COMMAND ENGINE',
+              style: TextStyle(
+                  fontSize: 11,
+                  letterSpacing: 1.1,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.gwenCyan)),
+        ),
+        Card(
+          child: Column(
+            children: [
+              SwitchListTile(
+                title: const Text('Require Command Confirmation'),
+                subtitle: const Text('Ask Confirm / Reject before executing'),
+                value: _service.requireCommandConfirmation,
+                onChanged: _service.setRequireConfirmation,
+              ),
+              const Divider(height: 1),
+              SwitchListTile(
+                title: const Text('Mute All Voices'),
+                subtitle: const Text('Silence alarms, reminders & alerts'),
+                value: _service.isMuted,
+                onChanged: (_) => _service.toggleMute(),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.record_voice_over, color: AppColors.gwenPink),
+                title: const Text('Test Neural Female Voice'),
+                trailing: TextButton(
+                  onPressed: () =>
+                      _service.playVoiceClip('voices/doremi_check_done.mp3'),
+                  child: const Text('Play'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 6),
+          child: Text('BATTERY & CHARGING ALERTS',
+              style: TextStyle(
+                  fontSize: 11,
+                  letterSpacing: 1.1,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.gwenCyan)),
+        ),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.battery_charging_full,
+                      color: AppColors.gwenEmerald),
+                  title: Text(
+                      'Battery: ${_service.batteryLevel}% (${_service.batteryState.name})'),
+                  trailing: TextButton(
+                    onPressed: _service.announceBatteryNow,
+                    child: const Text('Announce'),
+                  ),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Low Battery Voice Alert'),
+                  value: _service.lowBatteryAlertEnabled,
+                  onChanged: (v) =>
+                      _service.updateBatterySettings(lowAlert: v),
+                ),
+                Text(
+                  'Low Battery Threshold: ${_service.lowBatteryThreshold}%',
+                  style: const TextStyle(fontSize: 13),
+                ),
+                Slider(
+                  value: _service.lowBatteryThreshold.toDouble(),
+                  min: 10,
+                  max: 40,
+                  divisions: 6,
+                  label: '${_service.lowBatteryThreshold}%',
+                  onChanged: (v) =>
+                      _service.updateBatterySettings(threshold: v.round()),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Periodic Battery Update'),
+                  value: _service.periodicBatteryEnabled,
+                  onChanged: (v) =>
+                      _service.updateBatterySettings(periodicAlert: v),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  children: [15, 30, 60]
+                      .map((mins) => ChoiceChip(
+                            label: Text('$mins min'),
+                            selected: _service.periodicBatteryMinutes == mins,
+                            onSelected: (_) => _service.updateBatterySettings(
+                                intervalMinutes: mins),
+                          ))
+                      .toList(),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 6),
+          child: Text('RECOVERY & LOGS',
+              style: TextStyle(
+                  fontSize: 11,
+                  letterSpacing: 1.1,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.gwenCyan)),
+        ),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.delete_sweep_outlined, color: Colors.amber),
+                title: const Text('Trash / Recycle Bin'),
+                subtitle: const Text('Restore deleted Alarms, Notes, Accounts & Media'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(TrashBinScreen(service: _service)),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.history_toggle_off, color: AppColors.gwenCyan),
+                title: const Text('App & Background Activity Logs'),
+                subtitle: const Text('View which app opened & when'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const AppActivityLogScreen()),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
         const Center(
-          child: Text('OmniOS v6.0.0+22',
+          child: Text('OmniOS v6.1.0+23',
               style: TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],
