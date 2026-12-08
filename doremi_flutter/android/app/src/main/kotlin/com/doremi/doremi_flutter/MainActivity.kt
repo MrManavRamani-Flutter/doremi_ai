@@ -1,6 +1,9 @@
 package com.doremi.doremi_flutter
 
 import android.app.ActivityManager
+import android.app.AppOpsManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.appwidget.AppWidgetManager
 import android.bluetooth.BluetoothManager
 import android.content.ComponentName
@@ -16,6 +19,7 @@ import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.media.MediaMetadataRetriever
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -25,6 +29,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.os.StatFs
 import android.os.Vibrator
 import android.provider.MediaStore
@@ -206,6 +211,7 @@ class MainActivity : FlutterActivity() {
                                 }
                                 "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
                                 "storage" -> Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)
+                                "usage_stats" -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
                                 "all_files" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                     Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
                                         data = Uri.parse("package:$packageName")
@@ -362,7 +368,7 @@ class MainActivity : FlutterActivity() {
                         Thread {
                             val list = mutableListOf<Map<String, Any>>()
                             val seen = HashSet<String>()
-                            val audioExts = setOf("mp3", "wav", "m4a", "aac", "ogg", "flac")
+                            val audioExts = setOf("mp3", "wav", "m4a", "aac", "ogg", "flac", "opus", "wma", "amr", "mid")
                             try {
                                 val projection = arrayOf(
                                     MediaStore.Audio.Media.DATA,
@@ -404,7 +410,7 @@ class MainActivity : FlutterActivity() {
                         Thread {
                             val list = mutableListOf<Map<String, Any>>()
                             val seen = HashSet<String>()
-                            val videoExts = setOf("mp4", "mkv", "mov", "avi", "webm", "3gp")
+                            val videoExts = setOf("mp4", "mkv", "mov", "avi", "webm", "3gp", "flv", "ts", "m4v", "wmv")
                             try {
                                 val projection = arrayOf(
                                     MediaStore.Video.Media.DATA,
@@ -440,6 +446,88 @@ class MainActivity : FlutterActivity() {
                                 scanDirForExt(root, videoExts, list, seen, maxItems = 400, maxDepth = 5, markHiddenFolders = false)
                             } catch (_: Exception) {}
                             runOnUiThread { result.success(list) }
+                        }.start()
+                    }
+                    "getVideoThumbnail" -> {
+                        val path = call.argument<String>("path")
+                        if (path == null) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        Thread {
+                            var bytes: ByteArray? = null
+                            val retriever = MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(path)
+                                val bmp = retriever.getFrameAtTime(1000000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                    ?: retriever.frameAtTime
+                                if (bmp != null) {
+                                    val scaled = Bitmap.createScaledBitmap(bmp, 180, 120, true)
+                                    val stream = ByteArrayOutputStream()
+                                    scaled.compress(Bitmap.CompressFormat.JPEG, 70, stream)
+                                    bytes = stream.toByteArray()
+                                    if (scaled != bmp) scaled.recycle()
+                                    bmp.recycle()
+                                }
+                            } catch (_: Exception) {
+                            } finally {
+                                try { retriever.release() } catch (_: Exception) {}
+                            }
+                            runOnUiThread { result.success(bytes) }
+                        }.start()
+                    }
+                    "hasUsageStatsPermission" -> {
+                        val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+                        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            appOps.unsafeCheckOpNoThrow(
+                                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                                Process.myUid(),
+                                packageName
+                            )
+                        } else {
+                            @Suppress("DEPRECATION")
+                            appOps.checkOpNoThrow(
+                                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                                Process.myUid(),
+                                packageName
+                            )
+                        }
+                        result.success(mode == AppOpsManager.MODE_ALLOWED)
+                    }
+                    "getAppUsageLogs" -> {
+                        Thread {
+                            val logs = mutableListOf<Map<String, Any>>()
+                            try {
+                                val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+                                val end = System.currentTimeMillis()
+                                val start = end - 24L * 60L * 60L * 1000L
+                                val events = usm.queryEvents(start, end)
+                                val event = UsageEvents.Event()
+                                val pm = packageManager
+                                val temp = mutableListOf<Map<String, Any>>()
+                                while (events.hasNextEvent()) {
+                                    events.getNextEvent(event)
+                                    if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                                        event.eventType == UsageEvents.Event.ACTIVITY_PAUSED) {
+                                        val pkg = event.packageName ?: continue
+                                        var appLabel = pkg
+                                        try {
+                                            val ai = pm.getApplicationInfo(pkg, 0)
+                                            appLabel = pm.getApplicationLabel(ai).toString()
+                                        } catch (_: Exception) {}
+                                        temp.add(
+                                            mapOf(
+                                                "package" to pkg,
+                                                "app" to appLabel,
+                                                "type" to if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) "Opened" else "Background",
+                                                "timeMs" to event.timeStamp
+                                            )
+                                        )
+                                    }
+                                }
+                                logs.addAll(temp.reversed().take(150))
+                            } catch (_: Exception) {}
+                            runOnUiThread { result.success(logs) }
                         }.start()
                     }
                     "getDeepHardwareDiagnostics" -> {

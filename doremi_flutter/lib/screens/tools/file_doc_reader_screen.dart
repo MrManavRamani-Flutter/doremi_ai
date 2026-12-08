@@ -38,6 +38,21 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
   // Scanned files list
   List<Map<String, dynamic>> _scannedFiles = [];
   bool _scanning = false;
+  String _selectedFormat = 'All';
+
+  static const _formats = ['All', 'PDF', 'DOC', 'PPT', 'ZIP', 'TXT/CSV', 'Other'];
+
+  String _formatBucket(String name) {
+    final l = name.toLowerCase();
+    if (l.endsWith('.pdf')) return 'PDF';
+    if (l.endsWith('.doc') || l.endsWith('.docx')) return 'DOC';
+    if (l.endsWith('.ppt') || l.endsWith('.pptx')) return 'PPT';
+    if (l.endsWith('.zip') || l.endsWith('.rar')) return 'ZIP';
+    if (l.endsWith('.txt') || l.endsWith('.csv') || l.endsWith('.json') || l.endsWith('.log') || l.endsWith('.md')) {
+      return 'TXT/CSV';
+    }
+    return 'Other';
+  }
 
   Future<void> _scanPhoneFiles() async {
     setState(() => _scanning = true);
@@ -46,15 +61,8 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
         'scanPhoneFiles',
         {
           'extensions': [
-            'pdf',
-            'doc',
-            'docx',
-            'ppt',
-            'pptx',
-            'zip',
-            'txt',
-            'csv',
-            'json',
+            'pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx',
+            'zip', 'rar', 'txt', 'csv', 'json', 'md', 'xml', 'html', 'log', 'apk',
           ],
         },
       );
@@ -294,46 +302,79 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                             ],
                           ),
                         ),
+                        if (_scannedFiles.isNotEmpty)
+                          SizedBox(
+                            height: 40,
+                            child: ListView(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              children: _formats.map((fmt) {
+                                final count = fmt == 'All'
+                                    ? _scannedFiles.length
+                                    : _scannedFiles
+                                        .where((f) => _formatBucket(f['name'] as String) == fmt)
+                                        .length;
+                                return Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: ChoiceChip(
+                                    label: Text('$fmt ($count)'),
+                                    selected: _selectedFormat == fmt,
+                                    onSelected: (_) =>
+                                        setState(() => _selectedFormat = fmt),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ),
                         Expanded(
                           child: _scannedFiles.isEmpty
                               ? const Center(
                                   child: Padding(
                                     padding: EdgeInsets.all(24),
                                     child: Text(
-                                      'Tap "Scan All Files" to list PDF, DOCX, PPTX, ZIP, TXT, CSV & JSON files on your phone.',
+                                      'Tap "Scan All Files" to list PDF, DOCX, PPTX, ZIP, TXT, CSV, JSON & APK files separated by format.',
                                       textAlign: TextAlign.center,
                                       style: TextStyle(color: Colors.white60),
                                     ),
                                   ),
                                 )
-                              : ListView.builder(
-                                  itemCount: _scannedFiles.length,
-                                  itemBuilder: (context, idx) {
-                                    final f = _scannedFiles[idx];
-                                    final name = f['name'] as String;
-                                    final path = f['path'] as String;
-                                    final sizeKb =
-                                        ((f['size'] as num) / 1024).toStringAsFixed(1);
-                                    return ListTile(
-                                      leading: Icon(
-                                        name.toLowerCase().endsWith('.zip')
-                                            ? Icons.folder_zip
-                                            : name.toLowerCase().endsWith('.pdf')
-                                                ? Icons.picture_as_pdf
-                                                : Icons.description,
-                                        color: AppColors.gwenCyan,
-                                      ),
-                                      title: Text(name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis),
-                                      subtitle: Text('$sizeKb KB • $path',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontSize: 11)),
-                                      onTap: () => _openFile(path, name),
-                                    );
-                                  },
-                                ),
+                              : Builder(builder: (context) {
+                                  final visible = _selectedFormat == 'All'
+                                      ? _scannedFiles
+                                      : _scannedFiles
+                                          .where((f) =>
+                                              _formatBucket(f['name'] as String) ==
+                                              _selectedFormat)
+                                          .toList();
+                                  return ListView.builder(
+                                    itemCount: visible.length,
+                                    itemBuilder: (context, idx) {
+                                      final f = visible[idx];
+                                      final name = f['name'] as String;
+                                      final path = f['path'] as String;
+                                      final sizeKb =
+                                          ((f['size'] as num) / 1024).toStringAsFixed(1);
+                                      return ListTile(
+                                        leading: Icon(
+                                          name.toLowerCase().endsWith('.zip')
+                                              ? Icons.folder_zip
+                                              : name.toLowerCase().endsWith('.pdf')
+                                                  ? Icons.picture_as_pdf
+                                                  : Icons.description,
+                                          color: AppColors.gwenCyan,
+                                        ),
+                                        title: Text(name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis),
+                                        subtitle: Text('$sizeKb KB • $path',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontSize: 11)),
+                                        onTap: () => _openFile(path, name),
+                                      );
+                                    },
+                                  );
+                                }),
                         ),
                       ],
                     )

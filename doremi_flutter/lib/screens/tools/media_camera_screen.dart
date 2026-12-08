@@ -559,8 +559,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                   itemBuilder: (context, idx) {
                     final v = _videos[idx];
                     return ListTile(
-                      leading: const Icon(Icons.play_circle_outline,
-                          color: AppColors.gwenCyan, size: 32),
+                      leading: _VideoThumbWidget(path: v['path']!),
                       title: Text(v['name'] ?? '',
                           maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Text(v['path'] ?? '',
@@ -573,6 +572,61 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                 ),
         ),
       ],
+    );
+  }
+}
+
+class _VideoThumbWidget extends StatefulWidget {
+  final String path;
+  const _VideoThumbWidget({required this.path});
+
+  @override
+  State<_VideoThumbWidget> createState() => _VideoThumbWidgetState();
+}
+
+class _VideoThumbWidgetState extends State<_VideoThumbWidget> {
+  static const _deviceChannel =
+      MethodChannel('com.doremi.doremi_flutter/device');
+  static final Map<String, Uint8List?> _cache = {};
+  Uint8List? _bytes;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_cache.containsKey(widget.path)) {
+      _bytes = _cache[widget.path];
+    } else {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      final b = await _deviceChannel.invokeMethod<Uint8List>(
+        'getVideoThumbnail',
+        {'path': widget.path},
+      );
+      _cache[widget.path] = b;
+      if (mounted && b != null) setState(() => _bytes = b);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_bytes != null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: Image.memory(_bytes!, width: 56, height: 42, fit: BoxFit.cover),
+      );
+    }
+    return Container(
+      width: 56,
+      height: 42,
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: const Icon(Icons.play_circle_outline, color: AppColors.gwenCyan),
     );
   }
 }

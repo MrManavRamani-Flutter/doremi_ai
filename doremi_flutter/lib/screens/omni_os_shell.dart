@@ -5,6 +5,7 @@ import '../services/mobile_assistant_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/common_ui.dart';
 import 'tools/accounts_vault_screen.dart';
+import 'tools/app_activity_log_screen.dart';
 import 'tools/calculator_screen.dart';
 import 'tools/calendar_screen.dart';
 import 'tools/contacts_dialer_screen.dart';
@@ -317,6 +318,8 @@ class _OmniOsShellState extends State<OmniOsShell> {
       ('Translator', Icons.translate, Colors.lightBlueAccent, const OfflineTranslatorScreen()),
       ('Cleaner & Sec', Icons.cleaning_services, Colors.tealAccent, const SecurityCleanerScreen()),
       ('Quick Alert SOS', Icons.warning_amber, Colors.orangeAccent, const QuickAlertScreen()),
+      ('App Activity Logs', Icons.history_toggle_off, Colors.amber, const AppActivityLogScreen()),
+      ('Accounts & Vault', Icons.key, AppColors.gwenPink, const AccountsVaultScreen()),
     ];
 
     return ListView(
