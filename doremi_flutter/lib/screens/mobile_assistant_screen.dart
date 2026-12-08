@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/mobile_assistant_service.dart';
 import '../theme/app_colors.dart';
+import 'tools/tools_hub_screen.dart';
 
 class MobileAssistantScreen extends StatefulWidget {
   const MobileAssistantScreen({super.key});
@@ -322,7 +323,7 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
                 _buildAlarmsTab(),
                 _buildNotesTab(),
                 _buildBatteryTab(),
-                _buildDiagnosticsTab(),
+                ToolsHubScreen(service: _service),
                 _buildSettingsTab(),
               ],
             ),
@@ -359,8 +360,8 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
             label: 'Battery',
           ),
           NavigationDestination(
-            icon: Icon(Icons.health_and_safety_outlined),
-            label: 'Device Check',
+            icon: Icon(Icons.apps_outlined),
+            label: 'Tools',
           ),
           NavigationDestination(
             icon: Icon(Icons.settings_outlined),
@@ -590,55 +591,6 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
             ],
           ),
         ),
-      ],
-    );
-  }
-
-  Widget _buildDiagnosticsTab() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        FilledButton.icon(
-          onPressed:
-              _service.isRunningDiagnostics ? null : _service.runDiagnostics,
-          icon: _service.isRunningDiagnostics
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.play_arrow),
-          label: Text(_service.isRunningDiagnostics
-              ? 'Checking Device...'
-              : 'Run Full Device Check'),
-        ),
-        const SizedBox(height: 16),
-        if (_service.diagnostics.isEmpty)
-          const Center(
-            child: Padding(
-              padding: EdgeInsets.only(top: 32),
-              child: Text(
-                'Tap "Run Full Device Check" to test Battery, Network, Sensors, Voice, and Storage.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white60),
-              ),
-            ),
-          )
-        else
-          ..._service.diagnostics.map(
-            (d) => Card(
-              color: AppColors.surface,
-              margin: const EdgeInsets.only(bottom: 10),
-              child: ListTile(
-                leading: Icon(
-                  d.passed ? Icons.check_circle : Icons.error,
-                  color: d.passed ? AppColors.gwenEmerald : Colors.redAccent,
-                ),
-                title: Text(d.name),
-                subtitle: Text(d.detail),
-              ),
-            ),
-          ),
       ],
     );
   }

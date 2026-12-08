@@ -1,0 +1,336 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:archive/archive.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:xml/xml.dart';
+import '../../theme/app_colors.dart';
+
+class FileDocReaderScreen extends StatefulWidget {
+  final String initialMode; // 'all', 'pdf', 'doc', 'ppt', 'zip'
+  const FileDocReaderScreen({super.key, this.initialMode = 'all'});
+
+  @override
+  State<FileDocReaderScreen> createState() => _FileDocReaderScreenState();
+}
+
+class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
+  static const _deviceChannel =
+      MethodChannel('com.doremi.doremi_flutter/device');
+
+  String? _filePath;
+  String? _fileName;
+  String _fileType = '';
+  bool _loading = false;
+  String? _error;
+
+  // Text / DOCX / PPTX content
+  List<String> _pagesText = [];
+  // ZIP entries
+  List<ArchiveFile> _zipEntries = [];
+  // PDF pages
+  int _pdfPageCount = 0;
+  int _pdfCurrentPage = 0;
+  Uint8List? _pdfPageImage;
+
+  Future<void> _pickFile() async {
+    final files = await FilePicker.pickFiles(type: FileType.any);
+    if (files.isEmpty || files.first.path == null) return;
+    final path = files.first.path!;
+    final name = files.first.name;
+    await _openFile(path, name);
+  }
+
+  Future<void> _openFile(String path, String name, {String? zipPassword}) async {
+    setState(() {
+      _filePath = path;
+      _fileName = name;
+      _loading = true;
+      _error = null;
+      _pagesText = [];
+      _zipEntries = [];
+      _pdfPageCount = 0;
+      _pdfPageImage = null;
+    });
+
+    final lower = name.toLowerCase();
+    try {
+      if (lower.endsWith('.pdf')) {
+        _fileType = 'pdf';
+        final count = await _deviceChannel.invokeMethod<int>(
+              'getPdfPageCount',
+              {'path': path},
+            ) ??
+            0;
+        _pdfPageCount = count;
+        _pdfCurrentPage = 0;
+        if (count > 0) {
+          await _loadPdfPage(0);
+        }
+      } else if (lower.endsWith('.zip')) {
+        _fileType = 'zip';
+        final bytes = await File(path).readAsBytes();
+        final archive = ZipDecoder().decodeBytes(bytes, password: zipPassword);
+        _zipEntries = archive.files;
+      } else if (lower.endsWith('.docx')) {
+        _fileType = 'doc';
+        final bytes = await File(path).readAsBytes();
+        final archive = ZipDecoder().decodeBytes(bytes);
+        final docXml = archive.findFile('word/document.xml');
+        if (docXml != null) {
+          final xmlStr = utf8.decode(docXml.content as List<int>);
+          final doc = XmlDocument.parse(xmlStr);
+          final paragraphs = doc
+              .findAllElements('w:p')
+              .map((p) => p.findAllElements('w:t').map((t) => t.innerText).join())
+              .where((line) => line.trim().isNotEmpty)
+              .join('\n\n');
+          _pagesText = [paragraphs.isEmpty ? '(Empty DOCX document)' : paragraphs];
+        } else {
+          _pagesText = ['Could not locate word/document.xml'];
+        }
+      } else if (lower.endsWith('.pptx')) {
+        _fileType = 'ppt';
+        final bytes = await File(path).readAsBytes();
+        final archive = ZipDecoder().decodeBytes(bytes);
+        final slides = archive.files
+            .where((f) =>
+                f.name.startsWith('ppt/slides/slide') && f.name.endsWith('.xml'))
+            .toList()
+          ..sort((a, b) => a.name.compareTo(b.name));
+        for (int i = 0; i < slides.length; i++) {
+          final xmlStr = utf8.decode(slides[i].content as List<int>);
+          final doc = XmlDocument.parse(xmlStr);
+          final text = doc
+              .findAllElements('a:t')
+              .map((t) => t.innerText)
+              .join(' ')
+              .trim();
+          _pagesText.add('Slide ${i + 1}:\n\n${text.isEmpty ? "(No text)" : text}');
+        }
+        if (_pagesText.isEmpty) _pagesText = ['No slides found in PPTX.'];
+      } else {
+        _fileType = 'text';
+        final raw = await File(path).readAsString();
+        _pagesText = [raw];
+      }
+    } catch (e) {
+      if (lower.endsWith('.zip') && zipPassword == null) {
+        _loading = false;
+        if (mounted) _promptZipPassword(path, name);
+        return;
+      }
+      _error = 'Unable to open file: $e';
+    }
+
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _promptZipPassword(String path, String name) async {
+    final ctrl = TextEditingController();
+    final pass = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Password Required (ZIP)'),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          decoration: const InputDecoration(
+            hintText: 'Enter ZIP password',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text),
+              child: const Text('Unlock')),
+        ],
+      ),
+    );
+    if (pass != null && pass.isNotEmpty) {
+      await _openFile(path, name, zipPassword: pass);
+    }
+  }
+
+  Future<void> _loadPdfPage(int page) async {
+    if (_filePath == null) return;
+    final bytes = await _deviceChannel.invokeMethod<Uint8List>(
+      'renderPdfPage',
+      {'path': _filePath, 'page': page},
+    );
+    if (mounted) {
+      setState(() {
+        _pdfCurrentPage = page;
+        _pdfPageImage = bytes;
+      });
+    }
+  }
+
+  Future<void> _extractZipToFolder() async {
+    if (_filePath == null || _zipEntries.isEmpty) return;
+    final parent = File(_filePath!).parent.path;
+    final outDir = Directory('$parent/${_fileName!.replaceAll('.zip', '')}_extracted');
+    if (!await outDir.exists()) await outDir.create(recursive: true);
+
+    int count = 0;
+    for (final entry in _zipEntries) {
+      if (entry.isFile) {
+        final outFile = File('${outDir.path}/${entry.name}');
+        await outFile.parent.create(recursive: true);
+        await outFile.writeAsBytes(entry.content as List<int>);
+        count++;
+      }
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Extracted $count files to ${outDir.path}')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        backgroundColor: AppColors.surface,
+        title: Text(_fileName ?? 'File, ZIP & Document Reader'),
+        actions: [
+          IconButton(
+            tooltip: 'Open File',
+            icon: const Icon(Icons.folder_open),
+            onPressed: _pickFile,
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(_error!, textAlign: TextAlign.center),
+                  ),
+                )
+              : _filePath == null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.description_outlined,
+                                size: 64, color: AppColors.gwenCyan),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Offline File, ZIP, PDF, DOCX & PPTX Reader\n(Supports password-protected ZIPs)',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.white70),
+                            ),
+                            const SizedBox(height: 16),
+                            FilledButton.icon(
+                              onPressed: _pickFile,
+                              icon: const Icon(Icons.file_open),
+                              label: const Text('Browse Phone Files'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : _buildReaderBody(),
+    );
+  }
+
+  Widget _buildReaderBody() {
+    if (_fileType == 'pdf') {
+      return Column(
+        children: [
+          Expanded(
+            child: _pdfPageImage == null
+                ? const Center(child: Text('No PDF page rendered'))
+                : InteractiveViewer(
+                    child: Center(child: Image.memory(_pdfPageImage!)),
+                  ),
+          ),
+          Container(
+            color: AppColors.surface,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.chevron_left),
+                  onPressed: _pdfCurrentPage > 0
+                      ? () => _loadPdfPage(_pdfCurrentPage - 1)
+                      : null,
+                ),
+                Text('Page ${_pdfCurrentPage + 1} / $_pdfPageCount'),
+                IconButton(
+                  icon: const Icon(Icons.chevron_right),
+                  onPressed: _pdfCurrentPage + 1 < _pdfPageCount
+                      ? () => _loadPdfPage(_pdfCurrentPage + 1)
+                      : null,
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (_fileType == 'zip') {
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Expanded(child: Text('${_zipEntries.length} items inside ZIP')),
+                FilledButton.icon(
+                  onPressed: _extractZipToFolder,
+                  icon: const Icon(Icons.unarchive),
+                  label: const Text('Extract All'),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: _zipEntries.length,
+              itemBuilder: (context, idx) {
+                final e = _zipEntries[idx];
+                return ListTile(
+                  leading: Icon(
+                    e.isFile ? Icons.insert_drive_file : Icons.folder,
+                    color: AppColors.gwenCyan,
+                  ),
+                  title: Text(e.name),
+                  subtitle: Text(e.isFile ? '${e.size} bytes' : 'Directory'),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: _pagesText.length,
+      itemBuilder: (context, idx) => Card(
+        color: AppColors.surface,
+        margin: const EdgeInsets.only(bottom: 12),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: SelectableText(
+            _pagesText[idx],
+            style: const TextStyle(fontSize: 15, height: 1.5),
+          ),
+        ),
+      ),
+    );
+  }
+}
