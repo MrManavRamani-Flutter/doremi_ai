@@ -12,6 +12,7 @@ import 'tools/contacts_dialer_screen.dart';
 import 'tools/file_doc_reader_screen.dart';
 import 'tools/media_camera_screen.dart';
 import 'tools/system_tools_screen.dart';
+import 'tools/trash_bin_screen.dart';
 
 class OmniOsShell extends StatefulWidget {
   const OmniOsShell({super.key});
@@ -183,6 +184,11 @@ class _OmniOsShellState extends State<OmniOsShell> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Trash / Recycle Bin',
+            icon: const Icon(Icons.delete_sweep_outlined, color: Colors.amber),
+            onPressed: () => _push(TrashBinScreen(service: _service)),
+          ),
+          IconButton(
             tooltip: 'Accounts & Passwords',
             icon: const Icon(Icons.key_outlined, color: AppColors.gwenCyan),
             onPressed: () => _push(const AccountsVaultScreen()),
@@ -325,38 +331,85 @@ class _OmniOsShellState extends State<OmniOsShell> {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                const Icon(Icons.health_and_safety,
-                    color: AppColors.gwenEmerald, size: 32),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Phone Hardware & Health',
-                          style: TextStyle(fontWeight: FontWeight.bold)),
-                      Text(
-                        _service.diagnostics.isEmpty
-                            ? 'Battery ${_service.batteryLevel}% (${_service.batteryState.name})'
-                            : '${_service.diagnostics.where((d) => d.passed).length}/${_service.diagnostics.length} checks passed',
-                        style: const TextStyle(
-                            fontSize: 12, color: Colors.white70),
-                      ),
-                    ],
-                  ),
-                ),
-                FilledButton(
-                  onPressed: _service.isRunningDiagnostics
-                      ? null
-                      : _service.runDiagnostics,
-                  child: Text(_service.isRunningDiagnostics ? '...' : 'Scan'),
-                ),
-              ],
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            gradient: const LinearGradient(
+              colors: [Color(0xFF1F233A), Color(0xFF161828)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
             ),
+            border: Border.all(
+              color: AppColors.gwenCyan.withValues(alpha: 0.35),
+              width: 1.2,
+            ),
+          ),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.gwenEmerald.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.health_and_safety,
+                        color: AppColors.gwenEmerald, size: 28),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('OmniOS System Control',
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 16)),
+                        Text(
+                          _service.diagnostics.isEmpty
+                              ? 'Battery ${_service.batteryLevel}% (${_service.batteryState.name})'
+                              : '${_service.diagnostics.where((d) => d.passed).length}/${_service.diagnostics.length} hardware checks healthy',
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.white70),
+                        ),
+                      ],
+                    ),
+                  ),
+                  FilledButton.icon(
+                    onPressed: _service.isRunningDiagnostics
+                        ? null
+                        : _service.runDiagnostics,
+                    icon: const Icon(Icons.radar, size: 16),
+                    label: Text(_service.isRunningDiagnostics ? '...' : 'Scan'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _push(TrashBinScreen(service: _service)),
+                      icon: const Icon(Icons.delete_sweep_outlined,
+                          size: 16, color: Colors.amber),
+                      label: const Text('Trash / Restore',
+                          style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _service.toggleListening,
+                      icon: const Icon(Icons.mic,
+                          size: 16, color: AppColors.gwenPink),
+                      label: const Text('Voice Cmd',
+                          style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
         if (_service.diagnostics.isNotEmpty)
@@ -660,7 +713,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
         ),
         const SizedBox(height: 12),
         const Center(
-          child: Text('OmniOS v5.0.0+19',
+          child: Text('OmniOS v6.0.0+22',
               style: TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],

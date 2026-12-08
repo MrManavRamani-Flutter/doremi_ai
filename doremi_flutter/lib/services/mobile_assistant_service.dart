@@ -827,6 +827,25 @@ class MobileAssistantService extends ChangeNotifier {
     }
   }
 
+  Future<void> permanentDeleteNote(String id) async {
+    deletedNotes.removeWhere((n) => n.id == id);
+    await _saveData();
+    notifyListeners();
+  }
+
+  Future<void> permanentDeleteAlarm(String id) async {
+    deletedAlarms.removeWhere((a) => a.id == id);
+    await _saveData();
+    notifyListeners();
+  }
+
+  Future<void> emptyAlarmsAndNotesTrash() async {
+    deletedNotes.clear();
+    deletedAlarms.clear();
+    await _saveData();
+    notifyListeners();
+  }
+
   Future<void> updateBatterySettings({
     bool? lowAlert,
     int? threshold,

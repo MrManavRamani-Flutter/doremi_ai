@@ -102,6 +102,19 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
     await prefs.setString('saved_videos_v2', jsonEncode(_videos));
   }
 
+  Future<void> _moveToMediaTrash(Map<String, dynamic> trashItem) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('deleted_media_v2');
+    final list = raw == null
+        ? <Map<String, dynamic>>[]
+        : (jsonDecode(raw) as List<dynamic>)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+    list.insert(0, trashItem);
+    if (list.length > 50) list.removeLast();
+    await prefs.setString('deleted_media_v2', jsonEncode(list));
+  }
+
   Future<void> _scanPhonePhotos() async {
     setState(() => _scanningPhotos = true);
     await [Permission.photos, Permission.storage].request();
@@ -361,6 +374,27 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                     final p = item['path'] as String;
                     final isHidden = item['hidden'] == true;
                     return GestureDetector(
+                      onLongPress: () async {
+                        final ok = await AppUi.confirmDialog(
+                          context,
+                          title: 'Remove Photo?',
+                          message: 'Move photo to Trash?',
+                          confirmText: 'Delete',
+                          isDestructive: true,
+                        );
+                        if (!ok || !mounted) return;
+                        setState(() => _photos.removeWhere((x) => x['path'] == p));
+                        await _saveMedia();
+                        await _moveToMediaTrash({
+                          'type': 'photo',
+                          'path': p,
+                          'name': p.split('/').last,
+                          'hidden': isHidden,
+                        });
+                        if (mounted) {
+                          AppUi.showSnack(context, 'Moved photo to Trash');
+                        }
+                      },
                       onTap: () {
                         showDialog(
                           context: context,
@@ -512,6 +546,30 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                     ),
                     title: Text(_tracks[idx]['name'] ?? '',
                         maxLines: 1, overflow: TextOverflow.ellipsis),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                      onPressed: () async {
+                        final ok = await AppUi.confirmDialog(
+                          context,
+                          title: 'Remove Audio?',
+                          message: 'Move "${_tracks[idx]['name']}" to Trash?',
+                          confirmText: 'Delete',
+                          isDestructive: true,
+                        );
+                        if (!ok || !mounted) return;
+                        final removed = _tracks.removeAt(idx);
+                        await _saveMedia();
+                        await _moveToMediaTrash({
+                          'type': 'audio',
+                          'name': removed['name'],
+                          'path': removed['path'],
+                        });
+                        if (mounted) {
+                          setState(() {});
+                          AppUi.showSnack(context, 'Moved audio to Trash');
+                        }
+                      },
+                    ),
                     onTap: () => _playTrack(idx),
                   ),
                 ),
@@ -569,6 +627,30 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 11)),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                        onPressed: () async {
+                          final ok = await AppUi.confirmDialog(
+                            context,
+                            title: 'Remove Video?',
+                            message: 'Move "${v['name']}" to Trash?',
+                            confirmText: 'Delete',
+                            isDestructive: true,
+                          );
+                          if (!ok || !mounted) return;
+                          final removed = _videos.removeAt(idx);
+                          await _saveMedia();
+                          await _moveToMediaTrash({
+                            'type': 'video',
+                            'name': removed['name'],
+                            'path': removed['path'],
+                          });
+                          if (mounted) {
+                            setState(() {});
+                            AppUi.showSnack(context, 'Moved video to Trash');
+                          }
+                        },
+                      ),
                       onTap: () => _openVideoPlayer(idx),
                     );
                   },
