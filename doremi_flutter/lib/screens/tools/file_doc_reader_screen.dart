@@ -246,9 +246,7 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
       }
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Extracted $count files to ${outDir.path}')),
-    );
+    AppUi.showSnack(context, 'Extracted $count files to ${outDir.path}');
   }
 
   @override

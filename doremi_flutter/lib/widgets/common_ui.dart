@@ -1,32 +1,43 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
 
 class AppUi {
+  static Timer? _snackTimer;
+
   static void showSnack(
     BuildContext context,
     String message, {
     bool isError = false,
     String? actionLabel,
     VoidCallback? onAction,
+    int seconds = 3,
   }) {
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          backgroundColor:
-              isError ? Colors.redAccent.shade700 : const Color(0xFF232538),
-          content: Text(message),
-          duration: Duration(seconds: actionLabel != null ? 5 : 3),
-          action: actionLabel != null && onAction != null
-              ? SnackBarAction(
-                  label: actionLabel,
-                  textColor: AppColors.gwenCyan,
-                  onPressed: onAction,
-                )
-              : null,
-        ),
-      );
+    _snackTimer?.cancel();
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    final controller = messenger.showSnackBar(
+      SnackBar(
+        backgroundColor:
+            isError ? Colors.redAccent.shade700 : null,
+        content: Text(message),
+        duration: Duration(seconds: seconds),
+        action: actionLabel != null && onAction != null
+            ? SnackBarAction(
+                label: actionLabel,
+                textColor: AppColors.gwenCyan,
+                onPressed: onAction,
+              )
+            : null,
+      ),
+    );
+    // Guarantee SnackBar auto-closes even when an action button is present
+    _snackTimer = Timer(Duration(seconds: seconds), () {
+      try {
+        controller.close();
+      } catch (_) {}
+    });
   }
 
   static Future<bool> confirmDialog(
@@ -59,4 +70,3 @@ class AppUi {
     return result == true;
   }
 }
-

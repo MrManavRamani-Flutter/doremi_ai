@@ -11,6 +11,7 @@ import 'tools/calculator_screen.dart';
 import 'tools/calendar_screen.dart';
 import 'tools/contacts_dialer_screen.dart';
 import 'tools/file_doc_reader_screen.dart';
+import 'tools/issue_queue_screen.dart';
 import 'tools/media_camera_screen.dart';
 import 'tools/system_tools_screen.dart';
 import 'tools/theme_studio_screen.dart';
@@ -907,12 +908,20 @@ class _OmniOsShellState extends State<OmniOsShell> {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => _push(const AppActivityLogScreen()),
               ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.bug_report_outlined, color: AppColors.gwenPink),
+                title: const Text('Auto Issue Queue & Crash Logs'),
+                subtitle: const Text('Runtime errors auto-queued for next update'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const IssueQueueScreen()),
+              ),
             ],
           ),
         ),
         const SizedBox(height: 14),
         Center(
-          child: Text('${_themeMgr.appName} v2.1.0 (Build 29)',
+          child: Text('${_themeMgr.appName} v2.2.0 (Build 30)',
               style: const TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],

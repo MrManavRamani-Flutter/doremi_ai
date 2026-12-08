@@ -255,3 +255,4 @@ class _SplashCosmicPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SplashCosmicPainter oldDelegate) => true;
 }
+
