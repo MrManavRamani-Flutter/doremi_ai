@@ -4,7 +4,21 @@ Har ek update ke baad version number increment hota hai aur us version ke har ek
 
 ---
 
-## Current Mobile Release: `v2.3.0 (Build 31)` — Direct File & Folder Explorer, Lossless 100x Image Viewer, Global UI & Widget Customizer + Quick-Fill Vault
+## Current Mobile Release: `v2.4.0 (Build 32)` — 7-Mode Media & Doc UI, Format-Wise Auto-Scan Hubs, Persistent Background Recorder, Call History Sharing & Upgraded Settings
+- **Application ID:** `com.doremi.doremi_flutter` (`version: 2.4.0+32`)
+- **Platform:** Android (`compileSdk = 37`, verified on OPPO Reno 8T 5G / Android 15)
+
+| Category | Feature Name | Description & Behavior |
+| :--- | :--- | :--- |
+| **7 UI View Formats & Format Separation** | `MultiModeItemsView`, `MediaViewModeBar`, `OmniOsShell` | Separated **Photos**, **Audio**, **Videos**, **PDFs Only**, **ZIP Archives**, **Office/TXT Docs**, and **Direct Folders** format-wise; added 7 switchable layouts across all screens (`2-Col Grid`, `3-Col Grid`, `4-Col Grid`, `Compact List`, `Detailed Cards`, `Date Timeline`, `By Folder`). |
+| **Auto-Scan Media & Docs** | `MediaCameraScreen`, `FileDocReaderScreen` | Cached instant loads + automatic background silent re-scan on screen launch when permissions are granted (manual Rescan kept optional). Native sharing (`shareFile` via `FileProvider`) added across Photos, Audio, Videos, Docs, ZIP, Folders. |
+| **Persistent Background Audio/Call Recorder** | `BackgroundRecorderService.kt`, `AndroidManifest.xml`, `MainActivity.kt` | Added official `FOREGROUND_SERVICE_MICROPHONE` service saving `.m4a` into `RoyalPixel36_Calls` with persistent notification (`Pause/Resume`, `Stop & Save`) so recording stays active even when the app closes. |
+| **Call History Recordings Playback & Share** | `ContactsDialerScreen` | Auto-scans stored call recordings (RoyalPixel 36 + device/dialer Call Recordings folders), links them to contacts/calls, and provides inline `AudioPlayer` playback with seek slider + 1-tap Android `FileProvider` Share + Start/Stop Background Recording right inside History. |
+| **Upgraded Settings Control Center** | `OmniOsShell._buildSystemTab()` | Redesigned Settings with category filter (`All`, `UI`, `Recorder`, `Perms`, `System`), inline horizontal 20-theme palette switcher, Corner Radius/Home Layout controls, Default 7-Mode View selector, Background Recorder card, Phone/Notification permissions audit, and Battery/Logs cards. |
+
+---
+
+### `v2.3.0 (Build 31)` — Direct File & Folder Explorer, Lossless 100x Image Viewer, Global UI & Widget Customizer + Quick-Fill Vault
 - **Application ID:** `com.doremi.doremi_flutter` (`version: 2.3.0+31`)
 - **Platform:** Android (`compileSdk = 37`, verified on OPPO Reno 8T 5G / Android 15)
 

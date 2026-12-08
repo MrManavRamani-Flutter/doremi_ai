@@ -5,6 +5,7 @@ import '../services/mobile_assistant_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/theme_manager.dart';
 import '../widgets/common_ui.dart';
+import '../widgets/media_view_modes.dart';
 import 'tools/accounts_vault_screen.dart';
 import 'tools/app_activity_log_screen.dart';
 import 'tools/calculator_screen.dart';
@@ -34,6 +35,8 @@ class _OmniOsShellState extends State<OmniOsShell> {
   final MobileAssistantService _service = MobileAssistantService();
   final ThemeManager _themeMgr = ThemeManager();
   int _tabIndex = 0;
+  String _settingsCat = 'All'; // All, UI, Recorder, Perms, System
+  bool _bgRecActive = false;
 
   Map<String, bool> _permStatus = {};
   bool _hasAllFiles = false;
@@ -46,6 +49,17 @@ class _OmniOsShellState extends State<OmniOsShell> {
     _service.addListener(_onUpdate);
     _themeMgr.addListener(_onUpdate);
     _checkPermissions();
+    _syncBgRecorderState();
+  }
+
+  Future<void> _syncBgRecorderState() async {
+    try {
+      final res = await _deviceChannel
+          .invokeMapMethod<String, dynamic>('getBackgroundRecordingStatus');
+      if (res != null && mounted) {
+        setState(() => _bgRecActive = res['isRecording'] == true);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -67,7 +81,9 @@ class _OmniOsShellState extends State<OmniOsShell> {
       'Mic': await Permission.microphone.isGranted,
       'Camera': await Permission.camera.isGranted,
       'Contacts': await Permission.contacts.isGranted,
+      'Phone': await Permission.phone.isGranted,
       'Calendar': await Permission.calendarFullAccess.isGranted,
+      'Notify': await Permission.notification.isGranted,
     };
     bool allFiles = false;
     try {
@@ -91,7 +107,9 @@ class _OmniOsShellState extends State<OmniOsShell> {
       Permission.microphone,
       Permission.camera,
       Permission.contacts,
+      Permission.phone,
       Permission.calendarFullAccess,
+      Permission.notification,
       Permission.bluetoothConnect,
     ].request();
     await _checkPermissions();
@@ -334,12 +352,15 @@ class _OmniOsShellState extends State<OmniOsShell> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
+        onDestinationSelected: (i) {
+          setState(() => _tabIndex = i);
+          if (i == 3) _syncBgRecorderState();
+        },
         destinations: const [
           NavigationDestination(icon: Icon(Icons.dashboard), label: 'Home'),
           NavigationDestination(icon: Icon(Icons.folder_copy), label: 'Files & Media'),
           NavigationDestination(icon: Icon(Icons.event_note), label: 'Schedule'),
-          NavigationDestination(icon: Icon(Icons.tune), label: 'System'),
+          NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),
         ],
       ),
     );
@@ -539,12 +560,14 @@ class _OmniOsShellState extends State<OmniOsShell> {
 
   Widget _buildMediaFilesHub() {
     final items = [
-      ('Direct File & Folder Explorer', 'Browse every folder, sort by date ↑↓ & filter format', Icons.folder_open, AppColors.gwenCyan, const FolderExplorerScreen()),
-      ('Photos & Hidden Scanner', 'Scan camera, gallery & hidden folders', Icons.photo_library, AppColors.gwenPink, const MediaCameraScreen(initialTab: 0)),
-      ('Audio & Music Player', 'Scan & play all MP3, WAV, M4A files', Icons.library_music, Colors.purpleAccent, const MediaCameraScreen(initialTab: 1)),
-      ('Video Player', 'Scan & play all MP4, MKV, MOV videos', Icons.video_library, Colors.deepOrangeAccent, const MediaCameraScreen(initialTab: 2)),
-      ('Documents, PDF, DOCX, PPTX & ZIP', 'Read, extract & decode files', Icons.picture_as_pdf, AppColors.gwenCyan, const FileDocReaderScreen()),
-      ('Saved Accounts & Password Files', 'App usernames, passwords & Q&A vault', Icons.key, AppColors.gwenEmerald, const AccountsVaultScreen()),
+      ('Direct File & Folder Explorer', 'Browse every folder, sort by date ↑↓, format & 7 view styles', Icons.folder_open, AppColors.gwenCyan, const FolderExplorerScreen()),
+      ('Photos & Images (JPG, PNG, WEBP)', 'Format filter + Ultra-Zoom 100x lossless viewer', Icons.photo_library, AppColors.gwenPink, const MediaCameraScreen(initialTab: 0)),
+      ('Audio, Music & Call Recordings', 'MP3, M4A, WAV, AAC, FLAC with auto-sync & 7 UI views', Icons.library_music, Colors.purpleAccent, const MediaCameraScreen(initialTab: 1)),
+      ('Videos Player (MP4, MKV, MOV)', 'High-res in-app player with format filter & 7 UI views', Icons.video_library, Colors.deepOrangeAccent, const MediaCameraScreen(initialTab: 2)),
+      ('PDF Documents Only', 'Open directly to all scanned PDF files with reader', Icons.picture_as_pdf, Colors.redAccent, const FileDocReaderScreen(initialMode: 'pdf')),
+      ('ZIP & Archive Extractor', 'Open directly to ZIP/RAR archives & extract', Icons.folder_zip, Colors.amber, const FileDocReaderScreen(initialMode: 'zip')),
+      ('Office & Text Docs (DOCX, PPTX, TXT)', 'Read Word, PowerPoint, CSV, JSON, APK & decode', Icons.description, AppColors.gwenCyan, const FileDocReaderScreen(initialMode: 'doc')),
+      ('Saved Accounts & Quick-Fill Vault', 'App usernames, passwords & linked Phone/Email chips', Icons.key, AppColors.gwenEmerald, const AccountsVaultScreen()),
     ];
 
     return ListView.builder(
@@ -679,89 +702,413 @@ class _OmniOsShellState extends State<OmniOsShell> {
   }
 
   Widget _buildSystemTab() {
+    final activePreset = _themeMgr.current;
+    final viewMode = MediaViewMode.values[_themeMgr.mediaViewIndex.clamp(0, 6)];
+    final showAll = _settingsCat == 'All';
+    final showUi = showAll || _settingsCat == 'UI';
+    final showRec = showAll || _settingsCat == 'Recorder';
+    final showPerms = showAll || _settingsCat == 'Perms';
+    final showSys = showAll || _settingsCat == 'System';
+
+    final settingsCats = [
+      ('All', Icons.dashboard_customize),
+      ('UI', Icons.palette_outlined),
+      ('Recorder', Icons.mic),
+      ('Perms', Icons.verified_user_outlined),
+      ('System', Icons.tune),
+    ];
+
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text('Permissions Audit',
-                          style: TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 15)),
-                    ),
-                    FilledButton(
-                      onPressed: _grantAllPermissions,
-                      child: const Text('Grant All'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    ..._permStatus.entries.map((e) => Chip(
-                          avatar: Icon(
-                            e.value ? Icons.check_circle : Icons.cancel,
-                            size: 16,
-                            color: e.value
-                                ? AppColors.gwenEmerald
-                                : Colors.redAccent,
-                          ),
-                          label: Text(e.key, style: const TextStyle(fontSize: 12)),
-                        )),
-                    Chip(
-                      avatar: Icon(
-                        _hasAllFiles ? Icons.check_circle : Icons.cancel,
-                        size: 16,
-                        color: _hasAllFiles
-                            ? AppColors.gwenEmerald
-                            : Colors.redAccent,
-                      ),
-                      label: const Text('All Files',
-                          style: TextStyle(fontSize: 12)),
-                    ),
-                  ],
-                ),
+        // 1. Flagship Settings Header Card
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius:
+                BorderRadius.circular((_themeMgr.cardRadius + 4).clamp(6.0, 28.0)),
+            gradient: LinearGradient(
+              colors: [
+                activePreset.surface,
+                activePreset.primary.withValues(alpha: 0.16),
               ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            border: Border.all(
+              color: activePreset.primary.withValues(alpha: 0.35),
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        const Padding(
-          padding: EdgeInsets.only(left: 4, bottom: 6),
-          child: Text('APPEARANCE & THEMES',
-              style: TextStyle(
-                  fontSize: 11,
-                  letterSpacing: 1.1,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.gwenCyan)),
-        ),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.palette_outlined, color: AppColors.gwenPink),
-            title: const Text('Theme & Font Studio (20 Themes)'),
-            subtitle: const Text('Colors, Font Families, Font Sizes & Animations'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _push(const ThemeStudioScreen()),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: 22,
+                    backgroundColor: activePreset.primary.withValues(alpha: 0.2),
+                    child: Icon(Icons.settings_suggest,
+                        color: activePreset.primary, size: 24),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${_themeMgr.appName} Control Center',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 16)),
+                        Text(
+                          '${activePreset.name} • ${viewMode.label} • ${(_themeMgr.fontScale * 100).round()}% Font',
+                          style: const TextStyle(
+                              fontSize: 11.5, color: Colors.white70),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: activePreset.accent.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text('v2.4.0',
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: activePreset.accent)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 36,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: settingsCats.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 6),
+                  itemBuilder: (_, idx) {
+                    final (label, icon) = settingsCats[idx];
+                    final selected = _settingsCat == label;
+                    return ChoiceChip(
+                      avatar: Icon(icon, size: 14),
+                      label: Text(label, style: const TextStyle(fontSize: 11.5)),
+                      selected: selected,
+                      onSelected: (_) => setState(() => _settingsCat = label),
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
-        const Padding(
-          padding: EdgeInsets.only(left: 4, bottom: 6),
-          child: Text('WIDGET & QUICK ACCESS',
-              style: TextStyle(
-                  fontSize: 11,
-                  letterSpacing: 1.1,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.gwenCyan)),
-        ),
+
+        // 2. UI Mode, Quick Themes & Default 7-Format View Mode
+        if (showUi) ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 6),
+            child: Text('APPEARANCE & 7-MODE UI STYLE',
+                style: TextStyle(
+                    fontSize: 11,
+                    letterSpacing: 1.1,
+                    fontWeight: FontWeight.bold,
+                    color: activePreset.secondary)),
+          ),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text('Quick Theme Palette (20 Presets)',
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 13.5)),
+                      ),
+                      TextButton.icon(
+                        icon: const Icon(Icons.open_in_new, size: 15),
+                        label: const Text('Full Studio'),
+                        onPressed: () => _push(const ThemeStudioScreen()),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    height: 38,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: ThemeManager.presets.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (_, idx) {
+                        final p = ThemeManager.presets[idx];
+                        final sel = _themeMgr.themeIndex == idx;
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(20),
+                          onTap: () => _themeMgr.setThemeIndex(idx),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: p.surface,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: sel ? p.primary : Colors.white24,
+                                width: sel ? 2 : 1,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                CircleAvatar(
+                                    radius: 7, backgroundColor: p.primary),
+                                const SizedBox(width: 6),
+                                Text(p.name,
+                                    style: const TextStyle(fontSize: 11.5)),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('UI Card Style & Dashboard Mode',
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Sharp (6px)',
+                            style: TextStyle(fontSize: 11)),
+                        selected: _themeMgr.cardRadius <= 8,
+                        onSelected: (_) => _themeMgr.setCardRadius(6.0),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Rounded (14px)',
+                            style: TextStyle(fontSize: 11)),
+                        selected: _themeMgr.cardRadius > 8 &&
+                            _themeMgr.cardRadius < 20,
+                        onSelected: (_) => _themeMgr.setCardRadius(14.0),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Pill (24px)',
+                            style: TextStyle(fontSize: 11)),
+                        selected: _themeMgr.cardRadius >= 20,
+                        onSelected: (_) => _themeMgr.setCardRadius(24.0),
+                      ),
+                      ChoiceChip(
+                        avatar: const Icon(Icons.grid_view, size: 14),
+                        label: const Text('Grid Home',
+                            style: TextStyle(fontSize: 11)),
+                        selected: !_themeMgr.useListLayout,
+                        onSelected: (_) => _themeMgr.setUseListLayout(false),
+                      ),
+                      ChoiceChip(
+                        avatar: const Icon(Icons.view_list, size: 14),
+                        label: const Text('List Home',
+                            style: TextStyle(fontSize: 11)),
+                        selected: _themeMgr.useListLayout,
+                        onSelected: (_) => _themeMgr.setUseListLayout(true),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Default Media & File View Style (7 Modes)',
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: MediaViewMode.values
+                        .map(
+                          (m) => ChoiceChip(
+                            avatar: Icon(m.icon, size: 14),
+                            label: Text(m.label,
+                                style: const TextStyle(fontSize: 11)),
+                            selected: _themeMgr.mediaViewIndex == m.index,
+                            onSelected: (_) =>
+                                _themeMgr.setMediaViewIndex(m.index),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+
+        // 3. Background Audio / Call Recording & Widget Control
+        if (showRec) ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 6),
+            child: Text('BACKGROUND RECORDER & CALL HISTORY',
+                style: TextStyle(
+                    fontSize: 11,
+                    letterSpacing: 1.1,
+                    fontWeight: FontWeight.bold,
+                    color: activePreset.secondary)),
+          ),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        _bgRecActive
+                            ? Icons.fiber_manual_record
+                            : Icons.mic_none,
+                        color:
+                            _bgRecActive ? Colors.redAccent : AppColors.gwenCyan,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _bgRecActive
+                                  ? 'Background Recording Active'
+                                  : 'Persistent Audio Recorder (Foreground Service)',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 13.5),
+                            ),
+                            const Text(
+                              'Runs with notification even after closing the app; auto-links recordings in Call History.',
+                              style:
+                                  TextStyle(fontSize: 11, color: Colors.white60),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          style: _bgRecActive
+                              ? FilledButton.styleFrom(
+                                  backgroundColor: Colors.redAccent)
+                              : null,
+                          icon: Icon(_bgRecActive ? Icons.stop : Icons.mic,
+                              size: 16),
+                          label: Text(_bgRecActive
+                              ? 'Stop & Save'
+                              : 'Start Bg Rec'),
+                          onPressed: () async {
+                            if (_bgRecActive) {
+                              await _deviceChannel
+                                  .invokeMethod('stopBackgroundRecording');
+                            } else {
+                              await [
+                                Permission.microphone,
+                                Permission.notification
+                              ].request();
+                              await _deviceChannel.invokeMethod(
+                                  'startBackgroundRecording',
+                                  {'tag': 'BgAudio'});
+                            }
+                            await _syncBgRecorderState();
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.history, size: 16),
+                          label: const Text('Call History'),
+                          onPressed: () =>
+                              _push(const ContactsDialerScreen()),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+
+        if (showPerms) ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text('Permissions Audit',
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 15)),
+                      ),
+                      FilledButton(
+                        onPressed: _grantAllPermissions,
+                        child: const Text('Grant All'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ..._permStatus.entries.map((e) => Chip(
+                            avatar: Icon(
+                              e.value ? Icons.check_circle : Icons.cancel,
+                              size: 16,
+                              color: e.value
+                                  ? AppColors.gwenEmerald
+                                  : Colors.redAccent,
+                            ),
+                            label: Text(e.key,
+                                style: const TextStyle(fontSize: 12)),
+                          )),
+                      Chip(
+                        avatar: Icon(
+                          _hasAllFiles ? Icons.check_circle : Icons.cancel,
+                          size: 16,
+                          color: _hasAllFiles
+                              ? AppColors.gwenEmerald
+                              : Colors.redAccent,
+                        ),
+                        label: const Text('All Files',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+
+        if (showSys) ...[
+          const Padding(
+            padding: EdgeInsets.only(left: 4, bottom: 6),
+            child: Text('WIDGET & QUICK ACCESS',
+                style: TextStyle(
+                    fontSize: 11,
+                    letterSpacing: 1.1,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.gwenCyan)),
+          ),
         Card(
           child: Column(
             children: [
@@ -949,8 +1296,9 @@ class _OmniOsShellState extends State<OmniOsShell> {
           ),
         ),
         const SizedBox(height: 14),
+        ],
         Center(
-          child: Text('${_themeMgr.appName} v2.3.0 (Build 31)',
+          child: Text('${_themeMgr.appName} v2.4.0 (Build 32)',
               style: const TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],

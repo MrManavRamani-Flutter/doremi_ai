@@ -2,14 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:doremi_flutter/theme/app_theme.dart';
 import 'package:doremi_flutter/theme/theme_manager.dart';
+import 'package:doremi_flutter/widgets/media_view_modes.dart';
 import 'package:doremi_flutter/screens/tools/theme_studio_screen.dart';
 import 'package:doremi_flutter/screens/tools/folder_explorer_screen.dart';
 
 void main() {
-  test('ThemeManager has 20 presets and configurable card radius / layout', () {
+  test('ThemeManager has 20 presets and 7 MediaViewMode layouts', () {
     final mgr = ThemeManager();
     expect(ThemeManager.presets.length, 20);
     expect(ThemeManager.widgetStyles.length, 5);
+    expect(MediaViewMode.values.length, 7);
     expect(mgr.cardRadius, 14.0);
     final theme = AppTheme.buildTheme(
       ThemeManager.presets.first,

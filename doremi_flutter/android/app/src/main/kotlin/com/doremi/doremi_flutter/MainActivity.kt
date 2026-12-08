@@ -38,6 +38,7 @@ import android.provider.CalendarContract
 import android.provider.CallLog
 import android.provider.MediaStore
 import android.provider.Settings
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -242,6 +243,65 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(granted)
                     }
+                    "listDirectory" -> {
+                        val path = call.argument<String>("path") ?: Environment.getExternalStorageDirectory().absolutePath
+                        Thread {
+                            val hasAllFiles = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                Environment.isExternalStorageManager()
+                            } else {
+                                true
+                            }
+                            val dir = File(path)
+                            if (!dir.exists() || !dir.isDirectory) {
+                                runOnUiThread {
+                                    result.success(mapOf(
+                                        "status" to "not_found",
+                                        "hasAllFiles" to hasAllFiles,
+                                        "entries" to emptyList<Map<String, Any>>()
+                                    ))
+                                }
+                                return@Thread
+                            }
+                            val files = try { dir.listFiles() } catch (_: Exception) { null }
+                            if (files == null) {
+                                val st = if (!hasAllFiles) "all_files_required" else "android_restricted"
+                                runOnUiThread {
+                                    result.success(mapOf(
+                                        "status" to st,
+                                        "hasAllFiles" to hasAllFiles,
+                                        "entries" to emptyList<Map<String, Any>>()
+                                    ))
+                                }
+                                return@Thread
+                            }
+                            val out = ArrayList<Map<String, Any>>(files.size)
+                            for (f in files) {
+                                try {
+                                    val isDir = f.isDirectory
+                                    val fname = f.name
+                                    val ext = if (!isDir) f.extension.lowercase() else ""
+                                    out.add(
+                                        mapOf(
+                                            "path" to f.absolutePath,
+                                            "name" to fname,
+                                            "ext" to ext,
+                                            "isDir" to isDir,
+                                            "size" to (if (isDir) 0L else f.length()),
+                                            "modified" to f.lastModified(),
+                                            "isHidden" to fname.startsWith(".")
+                                        )
+                                    )
+                                } catch (_: Exception) {}
+                            }
+                            runOnUiThread {
+                                result.success(mapOf(
+                                    "status" to "ok",
+                                    "hasAllFiles" to hasAllFiles,
+                                    "entries" to out
+                                ))
+                            }
+                        }.start()
+                    }
                     "getStorageStats" -> {
                         try {
                             val stat = StatFs(Environment.getDataDirectory().path)
@@ -315,7 +375,7 @@ class MainActivity : FlutterActivity() {
                             if (includeHidden) {
                                 try {
                                     val root = Environment.getExternalStorageDirectory()
-                                    scanDirForExt(root, imageExts, photos, seen, maxItems = 600, maxDepth = 5, markHiddenFolders = true)
+                                    scanDirForExt(root, imageExts, photos, seen, maxItems = 800, maxDepth = 7, markHiddenFolders = true)
                                 } catch (_: Exception) {}
                             }
 
@@ -332,7 +392,7 @@ class MainActivity : FlutterActivity() {
                             // 1. Scan directory tree (works for all folders when MANAGE_EXTERNAL_STORAGE is granted)
                             try {
                                 val root = Environment.getExternalStorageDirectory()
-                                scanDirForExt(root, extSet, filesList, seen, maxItems = 500, maxDepth = 5, markHiddenFolders = false)
+                                scanDirForExt(root, extSet, filesList, seen, maxItems = 700, maxDepth = 7, markHiddenFolders = false)
                             } catch (_: Exception) {}
                             // 2. Also query MediaStore.Files for indexed documents/archives
                             try {
@@ -412,7 +472,7 @@ class MainActivity : FlutterActivity() {
                             } catch (_: Exception) {}
                             try {
                                 val root = Environment.getExternalStorageDirectory()
-                                scanDirForExt(root, audioExts, list, seen, maxItems = 500, maxDepth = 5, markHiddenFolders = false)
+                                scanDirForExt(root, audioExts, list, seen, maxItems = 600, maxDepth = 7, markHiddenFolders = false)
                             } catch (_: Exception) {}
                             runOnUiThread { result.success(list) }
                         }.start()
@@ -456,7 +516,7 @@ class MainActivity : FlutterActivity() {
                             } catch (_: Exception) {}
                             try {
                                 val root = Environment.getExternalStorageDirectory()
-                                scanDirForExt(root, videoExts, list, seen, maxItems = 400, maxDepth = 5, markHiddenFolders = false)
+                                scanDirForExt(root, videoExts, list, seen, maxItems = 500, maxDepth = 7, markHiddenFolders = false)
                             } catch (_: Exception) {}
                             runOnUiThread { result.success(list) }
                         }.start()
@@ -658,10 +718,16 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                         try {
-                            val builder = StrictMode.VmPolicy.Builder()
-                            StrictMode.setVmPolicy(builder.build())
+                            val file = File(path)
+                            val uri = try {
+                                FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                            } catch (_: Exception) {
+                                val builder = StrictMode.VmPolicy.Builder()
+                                StrictMode.setVmPolicy(builder.build())
+                                Uri.fromFile(file)
+                            }
                             val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(Uri.fromFile(File(path)), mime)
+                                setDataAndType(uri, mime)
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             startActivity(Intent.createChooser(intent, "Open with"))
@@ -669,6 +735,159 @@ class MainActivity : FlutterActivity() {
                         } catch (_: Exception) {
                             result.success(false)
                         }
+                    }
+                    "shareFile" -> {
+                        val path = call.argument<String>("path")
+                        val mime = call.argument<String>("mime") ?: "*/*"
+                        val subject = call.argument<String>("subject") ?: "Shared from RoyalPixel 36"
+                        if (path == null || !File(path).exists()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val file = File(path)
+                            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = mime
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_SUBJECT, subject)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            val chooser = Intent.createChooser(shareIntent, "Share File")
+                            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(chooser)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "startBackgroundRecording" -> {
+                        val tag = call.argument<String>("tag") ?: "Call_Voice"
+                        try {
+                            val intent = Intent(this, BackgroundRecorderService::class.java).apply {
+                                action = BackgroundRecorderService.ACTION_START
+                                putExtra(BackgroundRecorderService.EXTRA_TAG, tag)
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                startForegroundService(intent)
+                            } else {
+                                startService(intent)
+                            }
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("REC_START", e.message, null)
+                        }
+                    }
+                    "pauseResumeBackgroundRecording" -> {
+                        try {
+                            val intent = Intent(this, BackgroundRecorderService::class.java).apply {
+                                action = BackgroundRecorderService.ACTION_PAUSE_RESUME
+                            }
+                            startService(intent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "stopBackgroundRecording" -> {
+                        try {
+                            val intent = Intent(this, BackgroundRecorderService::class.java).apply {
+                                action = BackgroundRecorderService.ACTION_STOP
+                            }
+                            startService(intent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "getBackgroundRecordingStatus" -> {
+                        result.success(
+                            mapOf(
+                                "isRecording" to BackgroundRecorderService.isRecording,
+                                "isPaused" to BackgroundRecorderService.isPaused,
+                                "currentPath" to (BackgroundRecorderService.currentFilePath ?: ""),
+                                "startTimeMs" to BackgroundRecorderService.startTimeMs,
+                                "tag" to BackgroundRecorderService.currentTag,
+                                "lastSavedPath" to (BackgroundRecorderService.lastSavedPath ?: ""),
+                                "lastError" to (BackgroundRecorderService.lastError ?: "")
+                            )
+                        )
+                    }
+                    "scanCallRecordings" -> {
+                        Thread {
+                            val recList = mutableListOf<Map<String, Any>>()
+                            val seen = HashSet<String>()
+                            val audioExts = setOf("m4a", "mp3", "amr", "3gp", "aac", "wav", "ogg", "opus", "flac")
+                            val extRoot = Environment.getExternalStorageDirectory()
+                            val candidateDirs = listOf(
+                                File(extRoot, "Recordings/RoyalPixel36_Calls"),
+                                File(extRoot, "Music/Recordings/Call Recordings"),
+                                File(extRoot, "Recordings/Call Recordings"),
+                                File(extRoot, "Sounds/CallRecord"),
+                                File(extRoot, "MIUI/sound_recorder/call_rec"),
+                                File(extRoot, "CallRecordings"),
+                                File(extRoot, "Recordings"),
+                                File(getExternalFilesDir(Environment.DIRECTORY_RECORDINGS) ?: filesDir, "RoyalPixel36_Calls")
+                            )
+                            fun scanRecDir(dir: File, isRp: Boolean, depth: Int = 0) {
+                                if (depth > 3 || !dir.exists() || !dir.isDirectory) return
+                                dir.listFiles()?.forEach { f ->
+                                    if (f.isDirectory) {
+                                        scanRecDir(f, isRp || f.name.contains("RoyalPixel", true), depth + 1)
+                                    } else if (audioExts.contains(f.extension.lowercase()) && seen.add(f.absolutePath)) {
+                                        recList.add(
+                                            mapOf(
+                                                "path" to f.absolutePath,
+                                                "name" to f.name,
+                                                "size" to f.length(),
+                                                "modified" to f.lastModified(),
+                                                "sourceFolder" to (f.parentFile?.name ?: "Recordings"),
+                                                "isRoyalPixel" to (isRp || f.name.startsWith("RP36_"))
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            for (d in candidateDirs) {
+                                scanRecDir(d, d.name.contains("RoyalPixel", true))
+                            }
+                            try {
+                                val projection = arrayOf(
+                                    MediaStore.Audio.Media.DATA,
+                                    MediaStore.Audio.Media.DISPLAY_NAME,
+                                    MediaStore.Audio.Media.SIZE
+                                )
+                                contentResolver.query(
+                                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                                    projection,
+                                    "${MediaStore.Audio.Media.DATA} LIKE ? OR ${MediaStore.Audio.Media.DATA} LIKE ?",
+                                    arrayOf("%Call%", "%Record%"),
+                                    "${MediaStore.Audio.Media.DATE_MODIFIED} DESC"
+                                )?.use { cursor ->
+                                    val pathCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+                                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+                                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+                                    while (cursor.moveToNext() && recList.size < 300) {
+                                        val p = cursor.getString(pathCol) ?: continue
+                                        val f = File(p)
+                                        if (f.exists() && seen.add(p)) {
+                                            recList.add(
+                                                mapOf(
+                                                    "path" to p,
+                                                    "name" to (cursor.getString(nameCol) ?: f.name),
+                                                    "size" to cursor.getLong(sizeCol),
+                                                    "modified" to f.lastModified(),
+                                                    "sourceFolder" to (f.parentFile?.name ?: "Recordings"),
+                                                    "isRoyalPixel" to f.name.startsWith("RP36_")
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            } catch (_: Exception) {}
+                            recList.sortByDescending { (it["modified"] as? Long) ?: 0L }
+                            runOnUiThread { result.success(recList) }
+                        }.start()
                     }
                     "setLauncherPreset" -> {
                         val activeAlias = call.argument<String>("alias") ?: ".AliasRoyalPixel"
@@ -782,7 +1001,7 @@ class MainActivity : FlutterActivity() {
     ) {
         if (depth > maxDepth || out.size >= maxItems || !dir.exists() || !dir.isDirectory) return
         val name = dir.name
-        if (name == "Android" && depth == 1) return // skip Android/data restricted dirs
+        if (depth == 2 && dir.parentFile?.name == "Android" && (name == "data" || name == "obb")) return // skip kernel-locked Android/data & obb, but keep Android/media!
         val isDirHidden = parentHidden || name.startsWith(".") || File(dir, ".nomedia").exists()
 
         val children = dir.listFiles() ?: return

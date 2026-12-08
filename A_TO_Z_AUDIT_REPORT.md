@@ -1,10 +1,21 @@
-# RoyalPixel 36 (`v2.3.0+31`) — Complete A-to-Z App & System Audit Report
+# RoyalPixel 36 (`v2.4.0+32`) — Complete A-to-Z App & System Audit Report
 
 ## 1. Release Scope
 - **App Name**: `RoyalPixel 36` (`com.doremi.doremi_flutter`)
-- **Version**: `v2.3.0 (Build 31)`
+- **Version**: `v2.4.0 (Build 32)`
 
-## 2. Static & Code Architecture Audit (`v2.3.0+31`)
+## 2. Static & Code Architecture Audit (`v2.4.0+32`)
+1. **Format-Wise Media/Document Separation & 7 UI View Layouts**:
+   - Implemented `MediaViewMode` + `MultiModeItemsView` (`media_view_modes.dart`) across `MediaCameraScreen`, `FileDocReaderScreen`, and `FolderExplorerScreen`, plus format-specific launchers (`PDFs Only`, `ZIP Archives`, `Office & Docs`, `Photos`, `Audio`, `Videos`) and automatic background incremental scans (`_autoScanIfStale` / `_loadCachedAndAutoScan`).
+2. **Background Recording Persistence & Call Recordings Playback/Share**:
+   - Added `BackgroundRecorderService.kt` (`FOREGROUND_SERVICE_MICROPHONE`, persistent notification controls, `onTaskRemoved` survival) so mic/voice recording continues when the UI closes.
+   - Added native `scanCallRecordings` and `shareFile` (`FileProvider`) in `MainActivity.kt`, wired into `ContactsDialerScreen` for viewing, playing/seeking inline, and sharing stored call recordings.
+3. **Settings & Control Center UI Polish**:
+   - Upgraded `OmniOsShell._buildSystemTab()` into a categorized Settings center with inline quick themes, Corner/Layout/7-View toggles, Background Recorder controls, and expanded Permission checks (`Phone`, `Notification`).
+4. **Android 15 Folder Access & `Android/media` Scanning Fix**:
+   - **Previous Gap**: `FolderExplorerScreen` mislabeled kernel-restricted `/Android/data` and `/Android/obb` as "All Files Access needed" even when `MANAGE_EXTERNAL_STORAGE` was enabled, and `MainActivity.scanDirForExt` skipped the entire `Android/` folder including readable `Android/media`.
+   - **Fixed in `v2.4.0+32`**: Added native `listDirectory` distinguishing `all_files_required` vs `android_restricted`, updated `scanDirForExt` to skip only `Android/data` & `Android/obb` (maxDepth 7) so `Android/media` (WhatsApp/Telegram) scans fully, and added quick `Open Android/media` & System File Picker fallbacks.
+5. **Prior `v2.3.0` Improvements Retained**:
 1. **Image Preview Clarity & Zoom**:
    - **Previous Gap**: Photos in `MediaCameraScreen` opened `FileDetailsScreen` where `Image.file` sat inside a small 220px card with `InteractiveViewer` default `maxScale: 2.5`.
    - **Fixed in `v2.3.0+31`**: Created dedicated `ImageViewerScreen` (`lib/screens/tools/image_viewer_screen.dart`) decoding full native resolution (no `cacheWidth`/`cacheHeight`), supporting `0.25x` to `100x` (`10,000%`) pinch/button/slider/double-tap zoom plus a Raw Pixel Crisp (`FilterQuality.none`) toggle.
@@ -29,5 +40,5 @@
 4. **Android 15 Security Boundaries (Unchangeable Without Root/OEM Signature)**:
    - System/OPPO Privacy Safe passwords & security answers cannot be read by third-party apps or ADB.
    - Saved Wi-Fi passwords remain restricted to system `wifi` UID.
-   - Silent two-way cellular/Bluetooth call recording is blocked by Android 15 (`CAPTURE_AUDIO_OUTPUT`).
+   - **Silent Two-Way Cellular / Bluetooth Downlink Capture (`CAPTURE_AUDIO_OUTPUT`)**: Android 15 restricts raw cellular downlink capture to system-signed OEM Dialers (`OPPO/ColorOS Dialer`). RoyalPixel 36 addresses this lawfully by (a) providing a visible Foreground Recording Service that continues recording mic audio even when the app closes, and (b) auto-scanning OPPO/device call recording folders into Call History for playback and sharing.
    - Private `/data/data/<pkg>` directories of other apps are sandboxed by Android SELinux.

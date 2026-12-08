@@ -81,6 +81,7 @@ class ThemeManager extends ChangeNotifier {
   double _cardRadius = 14.0;
   bool _useListLayout = false;
   int _widgetStyleIndex = 0;
+  int _mediaViewIndex = 3; // 0..6 for 7 UI View Formats
 
   int get themeIndex => _themeIndex;
   AppThemePreset get current => presets[_themeIndex.clamp(0, presets.length - 1)];
@@ -91,6 +92,7 @@ class ThemeManager extends ChangeNotifier {
   double get cardRadius => _cardRadius;
   bool get useListLayout => _useListLayout;
   int get widgetStyleIndex => _widgetStyleIndex;
+  int get mediaViewIndex => _mediaViewIndex;
 
   Future<void> initialize() async {
     final prefs = await SharedPreferences.getInstance();
@@ -103,6 +105,7 @@ class ThemeManager extends ChangeNotifier {
     _useListLayout = prefs.getBool('use_list_layout') ?? false;
     _widgetStyleIndex =
         (prefs.getInt('widget_style_index') ?? 0).clamp(0, widgetStyles.length - 1);
+    _mediaViewIndex = (prefs.getInt('preferred_media_view_mode') ?? 3).clamp(0, 6);
     notifyListeners();
   }
 
@@ -159,6 +162,13 @@ class ThemeManager extends ChangeNotifier {
     _widgetStyleIndex = idx.clamp(0, widgetStyles.length - 1);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('widget_style_index', _widgetStyleIndex);
+    notifyListeners();
+  }
+
+  Future<void> setMediaViewIndex(int idx) async {
+    _mediaViewIndex = idx.clamp(0, 6);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('preferred_media_view_mode', _mediaViewIndex);
     notifyListeners();
   }
 }

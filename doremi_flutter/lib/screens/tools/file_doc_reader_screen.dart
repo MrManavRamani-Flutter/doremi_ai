@@ -4,9 +4,12 @@ import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xml/xml.dart';
 import '../../theme/app_colors.dart';
+import '../../theme/theme_manager.dart';
 import '../../widgets/common_ui.dart';
+import '../../widgets/media_view_modes.dart';
 import 'file_details_screen.dart';
 import 'image_viewer_screen.dart';
 
@@ -27,13 +30,36 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
   static const _deviceChannel =
       MethodChannel('com.doremi.doremi_flutter/device');
 
+  final ThemeManager _themeMgr = ThemeManager();
+  late MediaViewMode _viewMode;
+
   @override
   void initState() {
     super.initState();
+    _viewMode = MediaViewMode.values[_themeMgr.mediaViewIndex.clamp(0, 6)];
     if (widget.initialFilePath != null) {
       final path = widget.initialFilePath!;
       final name = File(path).uri.pathSegments.last;
       WidgetsBinding.instance.addPostFrameCallback((_) => _openFile(path, name));
+    } else {
+      _loadCachedAndAutoScan();
+    }
+  }
+
+  int _initialTabIndex() {
+    switch (widget.initialMode) {
+      case 'pdf':
+        return 1;
+      case 'doc':
+        return 2;
+      case 'ppt':
+        return 3;
+      case 'zip':
+        return 4;
+      case 'txt':
+        return 5;
+      default:
+        return 0;
     }
   }
 
@@ -76,13 +102,6 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
     return copy;
   }
 
-  String _fmtDateMs(dynamic ms) {
-    final n = (ms is num) ? ms.toInt() : 0;
-    if (n <= 0) return '';
-    final dt = DateTime.fromMillisecondsSinceEpoch(n);
-    return '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year}';
-  }
-
   String _formatBucket(String name) {
     final l = name.toLowerCase();
     if (l.endsWith('.pdf')) return 'PDF';
@@ -95,7 +114,30 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
     return 'Other';
   }
 
-  Future<void> _scanPhoneFiles() async {
+  Future<void> _loadCachedAndAutoScan() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('cached_doc_files_v2');
+    if (raw != null && mounted) {
+      try {
+        final decoded = (jsonDecode(raw) as List<dynamic>)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .where((f) => File(f['path'] as String).existsSync())
+            .toList();
+        setState(() => _scannedFiles = decoded);
+      } catch (_) {}
+    }
+    final last = prefs.getInt('last_autoscan_docs_ms') ?? 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final allFiles =
+        await _deviceChannel.invokeMethod<bool>('hasAllFilesPermission') ?? false;
+    if (allFiles && (_scannedFiles.isEmpty || now - last > 90000)) {
+      await _scanPhoneFiles(silent: true);
+      await prefs.setInt('last_autoscan_docs_ms', now);
+    }
+  }
+
+  Future<void> _scanPhoneFiles({bool silent = false}) async {
+    if (!mounted) return;
     setState(() => _scanning = true);
     try {
       final res = await _deviceChannel.invokeListMethod<dynamic>(
@@ -103,19 +145,24 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
         {
           'extensions': [
             'pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx',
-            'zip', 'rar', 'txt', 'csv', 'json', 'md', 'xml', 'html', 'log', 'apk',
+            'zip', 'rar', '7z', 'txt', 'csv', 'json', 'md', 'xml', 'html', 'log', 'apk',
           ],
         },
       );
       if (res != null && mounted) {
-        setState(() {
-          _scannedFiles =
-              res.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        });
-        AppUi.showSnack(context, 'Found ${_scannedFiles.length} files on phone');
+        final list =
+            res.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        setState(() => _scannedFiles = list);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('cached_doc_files_v2', jsonEncode(list));
+        if (mounted && !silent) {
+          AppUi.showSnack(context, 'Found ${_scannedFiles.length} files on phone');
+        }
       }
     } catch (e) {
-      if (mounted) AppUi.showSnack(context, 'Scan failed: $e', isError: true);
+      if (mounted && !silent) {
+        AppUi.showSnack(context, 'Scan failed: $e', isError: true);
+      }
     }
     if (mounted) setState(() => _scanning = false);
   }
@@ -372,14 +419,16 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                           ),
                         ),
                         if (_scannedFiles.isEmpty)
-                          const Expanded(
+                          Expanded(
                             child: Center(
                               child: Padding(
-                                padding: EdgeInsets.all(24),
+                                padding: const EdgeInsets.all(24),
                                 child: Text(
-                                  'Tap "Scan All Files" to analyze storage and separate PDF, DOC, PPT, ZIP, TXT/CSV, APK & DB files into dedicated tabs.',
+                                  _scanning
+                                      ? 'Auto-scanning PDF, ZIP, DOCX, PPTX, TXT & APK files...'
+                                      : 'Auto-scan ready. Tap "Scan All Files" or grant All Files Access in System Settings.',
                                   textAlign: TextAlign.center,
-                                  style: TextStyle(color: Colors.white60),
+                                  style: const TextStyle(color: Colors.white60),
                                 ),
                               ),
                             ),
@@ -388,6 +437,7 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                           Expanded(
                             child: DefaultTabController(
                               length: _formats.length,
+                              initialIndex: _initialTabIndex(),
                               child: Column(
                                 children: [
                                   Padding(
@@ -455,6 +505,13 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                                       ],
                                     ),
                                   ),
+                                  MediaViewModeBar(
+                                    current: _viewMode,
+                                    onChanged: (m) {
+                                      setState(() => _viewMode = m);
+                                      _themeMgr.setMediaViewIndex(m.index);
+                                    },
+                                  ),
                                   Expanded(
                                     child: TabBarView(
                                       children: _formats.map((fmt) {
@@ -472,51 +529,58 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                                                     color: Colors.white54)),
                                           );
                                         }
-                                        return ListView.builder(
-                                          itemCount: visible.length,
-                                          itemBuilder: (context, idx) {
-                                            final f = visible[idx];
-                                            final name = f['name'] as String;
-                                            final path = f['path'] as String;
-                                            final sizeKb =
-                                                ((f['size'] as num) / 1024)
-                                                    .toStringAsFixed(1);
-                                            final dateStr = _fmtDateMs(f['modified']);
-                                            return ListTile(
-                                              leading: Icon(
-                                                name.toLowerCase().endsWith('.zip')
-                                                    ? Icons.folder_zip
-                                                    : name
-                                                            .toLowerCase()
-                                                            .endsWith('.pdf')
-                                                        ? Icons.picture_as_pdf
-                                                        : Icons.description,
-                                                color: AppColors.gwenCyan,
+                                        return MultiModeItemsView<Map<String, dynamic>>(
+                                          items: visible,
+                                          mode: _viewMode,
+                                          getName: (f) => f['name'] as String,
+                                          getPath: (f) => f['path'] as String,
+                                          getFormat: (f) {
+                                            final n = f['name'] as String;
+                                            final dot = n.lastIndexOf('.');
+                                            return dot >= 0
+                                                ? n.substring(dot + 1).toUpperCase()
+                                                : 'FILE';
+                                          },
+                                          getSize: (f) => ((f['size'] as num?) ?? 0).toInt(),
+                                          getModifiedMs: (f) => ((f['modified'] as num?) ?? 0).toInt(),
+                                          onTap: (f, _) => _openFile(
+                                              f['path'] as String, f['name'] as String),
+                                          onShare: (f) {
+                                            _deviceChannel.invokeMethod('shareFile', {
+                                              'path': f['path'],
+                                              'mime': '*/*',
+                                              'subject': f['name'],
+                                            });
+                                          },
+                                          onDetails: (f) {
+                                            Navigator.of(context).push(
+                                              MaterialPageRoute(
+                                                builder: (_) => FileDetailsScreen(
+                                                    filePath: f['path'] as String),
                                               ),
-                                              title: Text(name,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis),
-                                              subtitle: Text(
-                                                  '${dateStr.isNotEmpty ? '$dateStr • ' : ''}$sizeKb KB • $path',
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                      fontSize: 11)),
-                                              trailing: IconButton(
-                                                tooltip: 'Details & Location',
-                                                icon: const Icon(Icons.info_outline,
-                                                    color: AppColors.gwenCyan),
-                                                onPressed: () {
-                                                  Navigator.of(context).push(
-                                                    MaterialPageRoute(
-                                                      builder: (_) =>
-                                                          FileDetailsScreen(
-                                                              filePath: path),
-                                                    ),
-                                                  );
-                                                },
-                                              ),
-                                              onTap: () => _openFile(path, name),
+                                            );
+                                          },
+                                          leadingBuilder: (f, _, isGrid) {
+                                            final lower = (f['name'] as String).toLowerCase();
+                                            final icon = lower.endsWith('.zip') ||
+                                                    lower.endsWith('.rar') ||
+                                                    lower.endsWith('.7z')
+                                                ? Icons.folder_zip
+                                                : lower.endsWith('.pdf')
+                                                    ? Icons.picture_as_pdf
+                                                    : lower.endsWith('.apk')
+                                                        ? Icons.android
+                                                        : Icons.description;
+                                            final color = lower.endsWith('.pdf')
+                                                ? Colors.redAccent
+                                                : lower.endsWith('.zip')
+                                                    ? Colors.amber
+                                                    : AppColors.gwenCyan;
+                                            return Container(
+                                              color: color.withValues(alpha: 0.14),
+                                              alignment: Alignment.center,
+                                              child: Icon(icon,
+                                                  color: color, size: isGrid ? 36 : 22),
                                             );
                                           },
                                         );

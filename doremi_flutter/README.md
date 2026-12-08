@@ -2,11 +2,14 @@
 
 Offline-first Android personal utility, direct file/folder explorer, ultra-zoom lossless media suite, accounts vault, theme studio, and voice companion.
 
-- **Current Version:** `2.3.0+31`
+- **Current Version:** `2.4.0+32`
 - **Package ID:** `com.doremi.doremi_flutter`
 
 ## Key Directories
-- `lib/screens/omni_os_shell.dart` — Main 4-tab shell (`Home`, `Files & Media`, `Schedule`, `System`)
+- `lib/screens/omni_os_shell.dart` — Main 4-tab shell (`Home`, `Files & Media`, `Schedule`, `Settings`)
+- `lib/widgets/media_view_modes.dart` — Shared **7 UI View Formats** (`Grid 2/3/4`, `Compact List`, `Detailed Cards`, `Date Timeline`, `By Folder`)
+- `lib/screens/tools/contacts_dialer_screen.dart` — Dialer, Contacts & Call History with stored call recordings playback/share & background recorder controls
+- `android/app/src/main/kotlin/com/doremi/doremi_flutter/BackgroundRecorderService.kt` — Persistent Foreground Microphone Recording Service
 - `lib/screens/tools/folder_explorer_screen.dart` — Direct device storage explorer (Date ↑/↓, Name, Size, Category & Exact Format filters, Hidden items toggle)
 - `lib/screens/tools/image_viewer_screen.dart` — Dedicated full-resolution lossless Image Viewer (`0.25x – 100x` zoom, HD vs Raw Pixel toggle)
 - `lib/screens/tools/media_camera_screen.dart` — Photos, Audio, & Videos scanner and players with Date ↑/↓ and Format filters

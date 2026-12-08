@@ -1,15 +1,31 @@
 # RoyalPixel 36 — Offline-First Android Super-Companion & Utility OS
 
-> **Active Version:** `v2.3.0 (Build 31)` (`2.3.0+31`)  
+> **Active Version:** `v2.4.0 (Build 32)` (`2.4.0+32`)  
 > **Application ID:** `com.doremi.doremi_flutter`  
 > **Platform:** Android 8.0 – Android 15 (Tested on OPPO Reno 8T 5G / ColorOS 15)  
-> **Architecture:** 100% Offline-First Flutter + Native Android Kotlin MethodChannels (`No External Servers`)
+> **Architecture:** 100% Offline-First Flutter + Native Android Kotlin MethodChannels & Foreground Service (`No External Servers`)
 
 ---
 
 ## Core Feature Modules
 
-### 1. Direct File & Folder Explorer (`FolderExplorerScreen`)
+### 1. Format-Wise Separation + 7 UI View Formats + Auto-Scan (`MediaCameraScreen`, `FileDocReaderScreen`, `FolderExplorerScreen`, `MultiModeItemsView`)
+- **Format-Wise Hubs**: Separated sections in **Files & Media** tab for **All Files & Folders**, **Photos (`JPG/PNG/WEBP/HEIC`)**, **Audio & Call Recordings (`MP3/M4A/WAV`)**, **Videos (`MP4/MKV/MOV`)**, **PDFs Only**, **ZIP Archives**, and **Office & Text Docs (`DOCX/PPTX/TXT/APK`)**.
+- **7 Switchable UI View Formats**: Switch anytime across Photos, Audio, Videos, PDFs, ZIPs, Docs, and Folders between:
+  1. `2-Col Grid` (Large visual tiles)
+  2. `3-Col Grid` (Balanced gallery grid)
+  3. `4-Col Grid` (High-density grid)
+  4. `Compact List` (Dense fast-scroll rows)
+  5. `Detailed Cards` (Full metadata, size, date, parent folder, inline Share & Details)
+  6. `Date Timeline` (Grouped under Today / Yesterday / Date headers)
+  7. `By Folder` (Grouped by parent directory)
+- **Zero-Effort Background Auto-Scan**: Media & Doc screens load cached lists immediately on open and silently sync new files in background when permitted, keeping manual Rescan optional.
+
+### 2. Persistent Background Audio/Call Recorder + History Playback & Share (`BackgroundRecorderService`, `ContactsDialerScreen`)
+- **Background Foreground Service**: Official Android `FOREGROUND_SERVICE_MICROPHONE` (`BackgroundRecorderService.kt`) with persistent notification (`Pause/Resume` & `Stop & Save`) continues recording even after the app UI is closed/swiped away.
+- **Call History + Stored Recordings Hub**: Automatically scans RoyalPixel 36 recordings (`RoyalPixel36_Calls`) and device/dialer call recording folders (`Music/Recordings/Call Recordings`, `Recordings/Call Recordings`, etc.), matches them to contacts & call timestamps, and lets you **View**, **Play / Pause with Seek Bar**, and **Share** (`FileProvider`) directly inside Call History and Contact Timelines.
+
+### 3. Direct File & Folder Explorer (`FolderExplorerScreen`)
 - **Direct Storage Browsing**: Browse `/storage/emulated/0` and any subfolder directly from the Home Dashboard (`Files & Folders`) or `Files & Media` tab with 1-tap quick root chips (`Root`, `Download`, `DCIM`, `Camera`, `Screenshots`, `Pictures`, `Documents`, `Movies`, `Music`, `WhatsApp`, `Telegram`).
 - **Sorting Engine**: Sort by **Date ↓ (Newest First)**, **Date ↑ (Oldest First)**, **Name (A→Z / Z→A)**, **Size ↓**, or **Format (Ext)**, with a **Folders Top** toggle and real-time search box.
 - **Format Filtering**: Filter by category (`All`, `Folders`, `Images`, `Videos`, `Audio`, `Docs`, `ZIP/APK`) AND by dynamic exact file extension (`.jpg`, `.png`, `.pdf`, `.mp4`, etc.).

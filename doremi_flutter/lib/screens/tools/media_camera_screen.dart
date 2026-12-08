@@ -12,7 +12,9 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 import '../../theme/app_colors.dart';
+import '../../theme/theme_manager.dart';
 import '../../widgets/common_ui.dart';
+import '../../widgets/media_view_modes.dart';
 
 class MediaCameraScreen extends StatefulWidget {
   final int initialTab; // 0 = Photos, 1 = Audio, 2 = Videos
@@ -54,7 +56,10 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
   String _videoSort = 'newest';
   String _videoFormat = 'All';
 
+  final ThemeManager _themeMgr = ThemeManager();
+  late MediaViewMode _viewMode;
   final Map<String, int> _modCache = {};
+  final Map<String, int> _sizeCache = {};
 
   int _getModifiedMs(String path, [dynamic rawMod]) {
     if (rawMod is int && rawMod > 0) return rawMod;
@@ -62,9 +67,25 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
     final cached = _modCache[path];
     if (cached != null) return cached;
     try {
-      final ms = File(path).statSync().modified.millisecondsSinceEpoch;
+      final st = File(path).statSync();
+      final ms = st.modified.millisecondsSinceEpoch;
       _modCache[path] = ms;
+      _sizeCache[path] = st.size;
       return ms;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  int _getFileSize(String path, [dynamic rawSize]) {
+    if (rawSize is int && rawSize > 0) return rawSize;
+    if (rawSize is num && rawSize > 0) return rawSize.toInt();
+    final cached = _sizeCache[path];
+    if (cached != null) return cached;
+    try {
+      final s = File(path).statSync().size;
+      _sizeCache[path] = s;
+      return s;
     } catch (_) {
       return 0;
     }
@@ -80,9 +101,10 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
   @override
   void initState() {
     super.initState();
+    _viewMode = MediaViewMode.values[_themeMgr.mediaViewIndex.clamp(0, 6)];
     _tabController =
         TabController(length: 3, vsync: this, initialIndex: widget.initialTab);
-    _loadSavedMedia();
+    _loadSavedMedia().then((_) => _autoScanIfStale());
 
     _player.onPlayerStateChanged.listen((state) {
       if (mounted) setState(() => _isPlaying = state == PlayerState.playing);
@@ -146,9 +168,36 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
     await prefs.setString('deleted_media_v2', jsonEncode(list));
   }
 
-  Future<void> _scanPhonePhotos() async {
+  Future<void> _autoScanIfStale() async {
+    final prefs = await SharedPreferences.getInstance();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final allFiles =
+        await _deviceChannel.invokeMethod<bool>('hasAllFilesPermission') ?? false;
+    final photosOk = allFiles || await Permission.photos.isGranted;
+    final audioOk = allFiles || await Permission.audio.isGranted;
+    final videosOk = allFiles || await Permission.videos.isGranted;
+
+    final lastPhoto = prefs.getInt('last_autoscan_photos_ms') ?? 0;
+    if (photosOk && (_photos.isEmpty || now - lastPhoto > 90000)) {
+      await _scanPhonePhotos(silent: true);
+      await prefs.setInt('last_autoscan_photos_ms', now);
+    }
+    final lastAudio = prefs.getInt('last_autoscan_audio_ms') ?? 0;
+    if (audioOk && (_tracks.isEmpty || now - lastAudio > 90000)) {
+      await _scanPhoneAudio(silent: true);
+      await prefs.setInt('last_autoscan_audio_ms', now);
+    }
+    final lastVideo = prefs.getInt('last_autoscan_videos_ms') ?? 0;
+    if (videosOk && (_videos.isEmpty || now - lastVideo > 90000)) {
+      await _scanPhoneVideos(silent: true);
+      await prefs.setInt('last_autoscan_videos_ms', now);
+    }
+  }
+
+  Future<void> _scanPhonePhotos({bool silent = false}) async {
+    if (!mounted) return;
     setState(() => _scanningPhotos = true);
-    await [Permission.photos, Permission.storage].request();
+    if (!silent) await [Permission.photos, Permission.storage].request();
     try {
       final res = await _deviceChannel.invokeListMethod<dynamic>(
         'scanPhonePhotos',
@@ -163,6 +212,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
             _photos.add({
               'path': m['path'],
               'hidden': m['hidden'] == true,
+              'size': m['size'] ?? 0,
               'modified': m['modified'] ?? 0,
             });
             added++;
@@ -170,17 +220,20 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
         }
         await _saveMedia();
         setState(() {});
-        if (mounted) AppUi.showSnack(context, 'Found $added new photos (Total: ${_photos.length})');
+        if (mounted && (!silent || added > 0)) {
+          AppUi.showSnack(context, 'Photos synced: $added new (Total: ${_photos.length})');
+        }
       }
     } catch (e) {
-      if (mounted) AppUi.showSnack(context, 'Scan error: $e', isError: true);
+      if (mounted && !silent) AppUi.showSnack(context, 'Scan error: $e', isError: true);
     }
     if (mounted) setState(() => _scanningPhotos = false);
   }
 
-  Future<void> _scanPhoneAudio() async {
+  Future<void> _scanPhoneAudio({bool silent = false}) async {
+    if (!mounted) return;
     setState(() => _scanningAudio = true);
-    await [Permission.audio, Permission.storage].request();
+    if (!silent) await [Permission.audio, Permission.storage].request();
     try {
       final res = await _deviceChannel.invokeListMethod<dynamic>('scanPhoneAudio');
       if (res != null && mounted) {
@@ -193,6 +246,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
             _tracks.add({
               'name': m['name'] as String,
               'path': path,
+              'size': '${m['size'] ?? 0}',
               'modified': '${m['modified'] ?? 0}',
             });
             added++;
@@ -200,17 +254,20 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
         }
         await _saveMedia();
         setState(() {});
-        if (mounted) AppUi.showSnack(context, 'Found $added new audio files (Total: ${_tracks.length})');
+        if (mounted && (!silent || added > 0)) {
+          AppUi.showSnack(context, 'Audio synced: $added new (Total: ${_tracks.length})');
+        }
       }
     } catch (e) {
-      if (mounted) AppUi.showSnack(context, 'Audio scan error: $e', isError: true);
+      if (mounted && !silent) AppUi.showSnack(context, 'Audio scan error: $e', isError: true);
     }
     if (mounted) setState(() => _scanningAudio = false);
   }
 
-  Future<void> _scanPhoneVideos() async {
+  Future<void> _scanPhoneVideos({bool silent = false}) async {
+    if (!mounted) return;
     setState(() => _scanningVideos = true);
-    await [Permission.videos, Permission.storage].request();
+    if (!silent) await [Permission.videos, Permission.storage].request();
     try {
       final res = await _deviceChannel.invokeListMethod<dynamic>('scanPhoneVideos');
       if (res != null && mounted) {
@@ -223,6 +280,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
             _videos.add({
               'name': m['name'] as String,
               'path': path,
+              'size': '${m['size'] ?? 0}',
               'modified': '${m['modified'] ?? 0}',
             });
             added++;
@@ -230,10 +288,12 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
         }
         await _saveMedia();
         setState(() {});
-        if (mounted) AppUi.showSnack(context, 'Found $added new videos (Total: ${_videos.length})');
+        if (mounted && (!silent || added > 0)) {
+          AppUi.showSnack(context, 'Videos synced: $added new (Total: ${_videos.length})');
+        }
       }
     } catch (e) {
-      if (mounted) AppUi.showSnack(context, 'Video scan error: $e', isError: true);
+      if (mounted && !silent) AppUi.showSnack(context, 'Video scan error: $e', isError: true);
     }
     if (mounted) setState(() => _scanningVideos = false);
   }
@@ -474,107 +534,93 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
               ],
             ),
           ),
+        MediaViewModeBar(
+          current: _viewMode,
+          onChanged: (m) {
+            setState(() => _viewMode = m);
+            _themeMgr.setMediaViewIndex(m.index);
+          },
+        ),
         Expanded(
           child: visiblePhotos.isEmpty
-              ? const Center(
+              ? Center(
                   child: Text(
-                    'Tap "Scan All" to fetch all phone & hidden photos.',
-                    style: TextStyle(color: Colors.white60),
+                    _scanningPhotos
+                        ? 'Auto-scanning phone & hidden photos...'
+                        : 'No photos match filter. Tap "Scan All" to refresh.',
+                    style: const TextStyle(color: Colors.white60),
                   ),
                 )
-              : GridView.builder(
-                  padding: const EdgeInsets.all(12),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 3,
-                    crossAxisSpacing: 8,
-                    mainAxisSpacing: 8,
-                  ),
-                  itemCount: visiblePhotos.length,
-                  itemBuilder: (context, idx) {
-                    final item = visiblePhotos[idx];
-                    final p = item['path'] as String;
-                    final isHidden = item['hidden'] == true;
-                    return GestureDetector(
-                      onLongPress: () async {
-                        final ok = await AppUi.confirmDialog(
-                          context,
-                          title: 'Remove Photo?',
-                          message: 'Move photo to Trash?',
-                          confirmText: 'Delete',
-                          isDestructive: true,
-                        );
-                        if (!ok || !mounted) return;
-                        setState(() => _photos.removeWhere((x) => x['path'] == p));
-                        await _saveMedia();
-                        await _moveToMediaTrash({
-                          'type': 'photo',
-                          'path': p,
-                          'name': p.split('/').last,
-                          'hidden': isHidden,
-                        });
-                        if (context.mounted) {
-                          AppUi.showSnack(context, 'Moved photo to Trash');
-                        }
-                      },
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => ImageViewerScreen(
-                              imagePath: p,
-                              galleryPaths: galleryPaths,
-                              initialIndex: idx,
-                            ),
-                          ),
-                        );
-                      },
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: Image.file(File(p), fit: BoxFit.cover, cacheWidth: 320),
-                          ),
-                          if (isHidden)
-                            Positioned(
-                              top: 4,
-                              right: 4,
-                              child: Container(
-                                padding: const EdgeInsets.all(3),
-                                decoration: BoxDecoration(
-                                  color: Colors.black87,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: const Icon(Icons.visibility_off,
-                                    size: 14, color: AppColors.gwenPink),
-                              ),
-                            ),
-                          Positioned(
-                            bottom: 4,
-                            right: 4,
-                            child: InkWell(
-                              onTap: () {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        FileDetailsScreen(filePath: p),
-                                  ),
-                                );
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.all(3),
-                                decoration: BoxDecoration(
-                                  color: Colors.black87,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: const Icon(Icons.info_outline,
-                                    size: 14, color: AppColors.gwenCyan),
-                              ),
-                            ),
-                          ),
-                        ],
+              : MultiModeItemsView<Map<String, dynamic>>(
+                  items: visiblePhotos,
+                  mode: _viewMode,
+                  getName: (item) => (item['path'] as String).split('/').last,
+                  getPath: (item) => item['path'] as String,
+                  getFormat: (item) {
+                    final ext = _extUpper(item['path'] as String);
+                    return item['hidden'] == true ? '$ext • HIDDEN' : ext;
+                  },
+                  getSize: (item) =>
+                      _getFileSize(item['path'] as String, item['size']),
+                  getModifiedMs: (item) =>
+                      _getModifiedMs(item['path'] as String, item['modified']),
+                  onTap: (item, idx) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ImageViewerScreen(
+                          imagePath: item['path'] as String,
+                          galleryPaths: galleryPaths,
+                          initialIndex: idx,
+                        ),
                       ),
                     );
                   },
+                  onShare: (item) {
+                    final p = item['path'] as String;
+                    _deviceChannel.invokeMethod('shareFile', {
+                      'path': p,
+                      'mime': 'image/*',
+                      'subject': p.split('/').last,
+                    });
+                  },
+                  onDetails: (item) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            FileDetailsScreen(filePath: item['path'] as String),
+                      ),
+                    );
+                  },
+                  onLongPress: (item, _) async {
+                    final p = item['path'] as String;
+                    final isHidden = item['hidden'] == true;
+                    final ok = await AppUi.confirmDialog(
+                      context,
+                      title: 'Remove Photo?',
+                      message: 'Move photo to Trash?',
+                      confirmText: 'Delete',
+                      isDestructive: true,
+                    );
+                    if (!ok || !mounted) return;
+                    setState(() => _photos.removeWhere((x) => x['path'] == p));
+                    await _saveMedia();
+                    await _moveToMediaTrash({
+                      'type': 'photo',
+                      'path': p,
+                      'name': p.split('/').last,
+                      'hidden': isHidden,
+                    });
+                    if (mounted) {
+                      AppUi.showSnack(context, 'Moved photo to Trash');
+                    }
+                  },
+                  leadingBuilder: (item, _, isGrid) => Image.file(
+                    File(item['path'] as String),
+                    fit: BoxFit.cover,
+                    cacheWidth: isGrid ? 280 : 120,
+                    errorBuilder: (_, _, _) =>
+                        const Icon(Icons.broken_image, color: Colors.white54),
+                  ),
                 ),
         ),
       ],
@@ -743,75 +789,89 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
               ),
             ),
           ),
+        MediaViewModeBar(
+          current: _viewMode,
+          onChanged: (m) {
+            setState(() => _viewMode = m);
+            _themeMgr.setMediaViewIndex(m.index);
+          },
+        ),
         Expanded(
           child: visibleTracks.isEmpty
-              ? const Center(
+              ? Center(
                   child: Text(
-                    'Tap "Scan All Audio" to load all songs on your phone.',
-                    style: TextStyle(color: Colors.white60),
+                    _scanningAudio
+                        ? 'Auto-scanning phone audio...'
+                        : 'No audio tracks match filter. Tap "Scan All Audio" to refresh.',
+                    style: const TextStyle(color: Colors.white60),
                   ),
                 )
-              : ListView.builder(
-                  itemCount: visibleTracks.length,
-                  itemBuilder: (context, idx) {
-                    final tr = visibleTracks[idx];
+              : MultiModeItemsView<Map<String, String>>(
+                  items: visibleTracks,
+                  mode: _viewMode,
+                  getName: (tr) => tr['name'] ?? '',
+                  getPath: (tr) => tr['path'] ?? '',
+                  getFormat: (tr) => _extUpper(tr['path'] ?? ''),
+                  getSize: (tr) =>
+                      _getFileSize(tr['path'] ?? '', int.tryParse(tr['size'] ?? '')),
+                  getModifiedMs: (tr) => _getModifiedMs(
+                      tr['path'] ?? '', int.tryParse(tr['modified'] ?? '')),
+                  isHighlighted: (tr) => currentTrack?['path'] == tr['path'],
+                  onTap: (tr, _) {
+                    final origIdx =
+                        _tracks.indexWhere((x) => x['path'] == tr['path']);
+                    if (origIdx >= 0) _playTrack(origIdx);
+                  },
+                  onShare: (tr) {
+                    _deviceChannel.invokeMethod('shareFile', {
+                      'path': tr['path'],
+                      'mime': 'audio/*',
+                      'subject': tr['name'] ?? 'Audio',
+                    });
+                  },
+                  onDetails: (tr) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            FileDetailsScreen(filePath: tr['path']!),
+                      ),
+                    );
+                  },
+                  onLongPress: (tr, _) async {
+                    final ok = await AppUi.confirmDialog(
+                      context,
+                      title: 'Remove Audio?',
+                      message: 'Move "${tr['name']}" to Trash?',
+                      confirmText: 'Delete',
+                      isDestructive: true,
+                    );
+                    if (!ok || !mounted) return;
+                    final origIdx =
+                        _tracks.indexWhere((x) => x['path'] == tr['path']);
+                    if (origIdx < 0) return;
+                    final removed = _tracks.removeAt(origIdx);
+                    await _saveMedia();
+                    await _moveToMediaTrash({
+                      'type': 'audio',
+                      'name': removed['name'],
+                      'path': removed['path'],
+                    });
+                    if (mounted) {
+                      setState(() {});
+                      AppUi.showSnack(context, 'Moved audio to Trash');
+                    }
+                  },
+                  leadingBuilder: (tr, _, isGrid) {
                     final isCurrent = currentTrack?['path'] == tr['path'];
-                    return ListTile(
-                      leading: Icon(
+                    return Container(
+                      color: (isCurrent ? AppColors.gwenPink : Colors.purpleAccent)
+                          .withValues(alpha: 0.16),
+                      alignment: Alignment.center,
+                      child: Icon(
                         isCurrent ? Icons.equalizer : Icons.music_note,
-                        color: isCurrent ? AppColors.gwenPink : Colors.white70,
+                        size: isGrid ? 36 : 22,
+                        color: isCurrent ? AppColors.gwenPink : Colors.purpleAccent,
                       ),
-                      title: Text(tr['name'] ?? '',
-                          maxLines: 1, overflow: TextOverflow.ellipsis),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: 'File Details',
-                            icon: const Icon(Icons.info_outline,
-                                color: AppColors.gwenCyan),
-                            onPressed: () {
-                              Navigator.of(context).push(MaterialPageRoute(
-                                builder: (_) =>
-                                    FileDetailsScreen(filePath: tr['path']!),
-                              ));
-                            },
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.delete_outline,
-                                color: Colors.redAccent),
-                            onPressed: () async {
-                              final ok = await AppUi.confirmDialog(
-                                context,
-                                title: 'Remove Audio?',
-                                message: 'Move "${tr['name']}" to Trash?',
-                                confirmText: 'Delete',
-                                isDestructive: true,
-                              );
-                              if (!ok || !mounted) return;
-                              final origIdx = _tracks
-                                  .indexWhere((x) => x['path'] == tr['path']);
-                              if (origIdx < 0) return;
-                              final removed = _tracks.removeAt(origIdx);
-                              await _saveMedia();
-                              await _moveToMediaTrash({
-                                'type': 'audio',
-                                'name': removed['name'],
-                                'path': removed['path'],
-                              });
-                              if (context.mounted) {
-                                setState(() {});
-                                AppUi.showSnack(context, 'Moved audio to Trash');
-                              }
-                            },
-                          ),
-                        ],
-                      ),
-                      onTap: () {
-                        final origIdx =
-                            _tracks.indexWhere((x) => x['path'] == tr['path']);
-                        if (origIdx >= 0) _playTrack(origIdx);
-                      },
                     );
                   },
                 ),
@@ -920,82 +980,82 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
             ],
           ),
         ),
+        MediaViewModeBar(
+          current: _viewMode,
+          onChanged: (m) {
+            setState(() => _viewMode = m);
+            _themeMgr.setMediaViewIndex(m.index);
+          },
+        ),
         Expanded(
           child: visibleVideos.isEmpty
-              ? const Center(
+              ? Center(
                   child: Text(
-                    'Tap "Scan All Videos" to find and play all phone videos.',
-                    style: TextStyle(color: Colors.white60),
+                    _scanningVideos
+                        ? 'Auto-scanning phone videos...'
+                        : 'No videos match filter. Tap "Scan All Videos" to refresh.',
+                    style: const TextStyle(color: Colors.white60),
                   ),
                 )
-              : ListView.builder(
-                  itemCount: visibleVideos.length,
-                  itemBuilder: (context, idx) {
-                    final v = visibleVideos[idx];
-                    return ListTile(
-                      leading: _VideoThumbWidget(path: v['path']!),
-                      title: Text(v['name'] ?? '',
-                          maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text(v['path'] ?? '',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11)),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: 'File Details',
-                            icon: const Icon(Icons.info_outline,
-                                color: AppColors.gwenCyan),
-                            onPressed: () {
-                              Navigator.of(context).push(MaterialPageRoute(
-                                builder: (_) =>
-                                    FileDetailsScreen(filePath: v['path']!),
-                              ));
-                            },
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.delete_outline,
-                                color: Colors.redAccent),
-                            onPressed: () async {
-                              final ok = await AppUi.confirmDialog(
-                                context,
-                                title: 'Remove Video?',
-                                message: 'Move "${v['name']}" to Trash?',
-                                confirmText: 'Delete',
-                                isDestructive: true,
-                              );
-                              if (!ok || !mounted) return;
-                              final origIdx = _videos
-                                  .indexWhere((x) => x['path'] == v['path']);
-                              if (origIdx < 0) return;
-                              final removed = _videos.removeAt(origIdx);
-                              await _saveMedia();
-                              await _moveToMediaTrash({
-                                'type': 'video',
-                                'name': removed['name'],
-                                'path': removed['path'],
-                              });
-                              if (context.mounted) {
-                                setState(() {});
-                                AppUi.showSnack(context, 'Moved video to Trash');
-                              }
-                            },
-                          ),
-                        ],
+              : MultiModeItemsView<Map<String, String>>(
+                  items: visibleVideos,
+                  mode: _viewMode,
+                  getName: (v) => v['name'] ?? '',
+                  getPath: (v) => v['path'] ?? '',
+                  getFormat: (v) => _extUpper(v['path'] ?? ''),
+                  getSize: (v) =>
+                      _getFileSize(v['path'] ?? '', int.tryParse(v['size'] ?? '')),
+                  getModifiedMs: (v) => _getModifiedMs(
+                      v['path'] ?? '', int.tryParse(v['modified'] ?? '')),
+                  onTap: (v, idx) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => VideoPlayerScreen(
+                          videos: visibleVideos,
+                          initialIndex: idx,
+                        ),
                       ),
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => VideoPlayerScreen(
-                              videos: visibleVideos,
-                              initialIndex: idx,
-                            ),
-                          ),
-                        );
-                      },
                     );
                   },
+                  onShare: (v) {
+                    _deviceChannel.invokeMethod('shareFile', {
+                      'path': v['path'],
+                      'mime': 'video/*',
+                      'subject': v['name'] ?? 'Video',
+                    });
+                  },
+                  onDetails: (v) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => FileDetailsScreen(filePath: v['path']!),
+                      ),
+                    );
+                  },
+                  onLongPress: (v, _) async {
+                    final ok = await AppUi.confirmDialog(
+                      context,
+                      title: 'Remove Video?',
+                      message: 'Move "${v['name']}" to Trash?',
+                      confirmText: 'Delete',
+                      isDestructive: true,
+                    );
+                    if (!ok || !mounted) return;
+                    final origIdx =
+                        _videos.indexWhere((x) => x['path'] == v['path']);
+                    if (origIdx < 0) return;
+                    final removed = _videos.removeAt(origIdx);
+                    await _saveMedia();
+                    await _moveToMediaTrash({
+                      'type': 'video',
+                      'name': removed['name'],
+                      'path': removed['path'],
+                    });
+                    if (mounted) {
+                      setState(() {});
+                      AppUi.showSnack(context, 'Moved video to Trash');
+                    }
+                  },
+                  leadingBuilder: (v, _, _) => _VideoThumbWidget(path: v['path']!),
                 ),
         ),
       ],
