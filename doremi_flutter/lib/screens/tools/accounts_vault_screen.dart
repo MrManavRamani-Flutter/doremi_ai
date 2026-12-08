@@ -166,13 +166,15 @@ class _AccountsVaultScreenState extends State<AccountsVaultScreen> {
     final appCtrl = TextEditingController(text: existing?['app'] ?? '');
     final userCtrl = TextEditingController(text: existing?['user'] ?? '');
     final passCtrl = TextEditingController(text: existing?['pass'] ?? '');
+    final qCtrl = TextEditingController(text: existing?['question'] ?? '');
+    final aCtrl = TextEditingController(text: existing?['answer'] ?? '');
     String cat = existing?['category'] ?? 'Other';
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialog) => AlertDialog(
-          title: Text(existing == null ? 'Save Account & App Usage' : 'Edit Account'),
+          title: Text(existing == null ? 'Save Account & Security Q&A' : 'Edit Account'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -190,6 +192,16 @@ class _AccountsVaultScreenState extends State<AccountsVaultScreen> {
                 TextField(
                     controller: passCtrl,
                     decoration: const InputDecoration(labelText: 'Password / PIN')),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: qCtrl,
+                    decoration: const InputDecoration(
+                        labelText: 'Security Question (Optional)')),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: aCtrl,
+                    decoration: const InputDecoration(
+                        labelText: 'Security Answer / Recovery Key')),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   initialValue: _categories.contains(cat) ? cat : 'Other',
@@ -217,6 +229,8 @@ class _AccountsVaultScreenState extends State<AccountsVaultScreen> {
                     'app': appCtrl.text.trim(),
                     'user': userCtrl.text.trim(),
                     'pass': passCtrl.text.trim(),
+                    'question': qCtrl.text.trim(),
+                    'answer': aCtrl.text.trim(),
                     'category': cat,
                     'source': existing?['source'] ?? 'Manual Entry',
                   };
@@ -498,8 +512,9 @@ class _AccountsVaultScreenState extends State<AccountsVaultScreen> {
                             ),
                             subtitle: Text(
                               'User: ${user.isEmpty ? "(none)" : user}\n'
-                              'Pass: ${_obscureAll ? "••••••••" : pass}\n'
-                              'Source: $src',
+                              'Pass: ${_obscureAll ? "••••••••" : pass}'
+                              '${(item['question'] ?? '').isNotEmpty ? "\nQ: ${item['question']} → A: ${_obscureAll ? "•••" : (item['answer'] ?? "")}" : ""}'
+                              '\nSource: $src',
                               style: const TextStyle(fontSize: 12),
                             ),
                             isThreeLine: true,

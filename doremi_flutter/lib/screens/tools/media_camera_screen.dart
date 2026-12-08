@@ -7,11 +7,12 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:video_player/video_player.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/common_ui.dart';
 
 class MediaCameraScreen extends StatefulWidget {
-  final int initialTab; // 0 = Photos & Camera, 1 = Music Player
+  final int initialTab; // 0 = Photos, 1 = Audio, 2 = Videos
   const MediaCameraScreen({super.key, this.initialTab = 0});
 
   @override
@@ -26,24 +27,29 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
   late final TabController _tabController;
   final ImagePicker _picker = ImagePicker();
 
-  // Photos: each map has {'path': String, 'hidden': bool}
+  // Photos
   List<Map<String, dynamic>> _photos = [];
   bool _showHiddenOnly = false;
   bool _scanningPhotos = false;
 
-  // Music
+  // Audio
   final AudioPlayer _player = AudioPlayer();
-  List<Map<String, String>> _tracks = []; // {'name': ..., 'path': ...}
+  List<Map<String, String>> _tracks = [];
   int _currentTrackIndex = -1;
   bool _isPlaying = false;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
+  bool _scanningAudio = false;
+
+  // Videos
+  List<Map<String, String>> _videos = [];
+  bool _scanningVideos = false;
 
   @override
   void initState() {
     super.initState();
     _tabController =
-        TabController(length: 2, vsync: this, initialIndex: widget.initialTab);
+        TabController(length: 3, vsync: this, initialIndex: widget.initialTab);
     _loadSavedMedia();
 
     _player.onPlayerStateChanged.listen((state) {
@@ -66,18 +72,23 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
     final prefs = await SharedPreferences.getInstance();
     final photosRaw = prefs.getString('saved_photos_v2');
     if (photosRaw != null) {
-      final list = jsonDecode(photosRaw) as List<dynamic>;
-      _photos = list
+      _photos = (jsonDecode(photosRaw) as List<dynamic>)
           .map((e) => Map<String, dynamic>.from(e as Map))
           .where((p) => File(p['path'] as String).existsSync())
           .toList();
     }
     final tracksRaw = prefs.getString('saved_tracks_v2');
     if (tracksRaw != null) {
-      final list = jsonDecode(tracksRaw) as List<dynamic>;
-      _tracks = list
+      _tracks = (jsonDecode(tracksRaw) as List<dynamic>)
           .map((e) => Map<String, String>.from(e as Map))
           .where((t) => File(t['path']!).existsSync())
+          .toList();
+    }
+    final videosRaw = prefs.getString('saved_videos_v2');
+    if (videosRaw != null) {
+      _videos = (jsonDecode(videosRaw) as List<dynamic>)
+          .map((e) => Map<String, String>.from(e as Map))
+          .where((v) => File(v['path']!).existsSync())
           .toList();
     }
     if (mounted) setState(() {});
@@ -87,26 +98,12 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('saved_photos_v2', jsonEncode(_photos));
     await prefs.setString('saved_tracks_v2', jsonEncode(_tracks));
+    await prefs.setString('saved_videos_v2', jsonEncode(_videos));
   }
 
   Future<void> _scanPhonePhotos() async {
     setState(() => _scanningPhotos = true);
     await [Permission.photos, Permission.storage].request();
-    final hasAllFiles =
-        await _deviceChannel.invokeMethod<bool>('hasAllFilesPermission') ?? false;
-    if (!hasAllFiles && mounted) {
-      final grant = await AppUi.confirmDialog(
-        context,
-        title: 'Show Hidden Photos?',
-        message:
-            'To scan hidden folders (.hidden, .nomedia), grant "All files access" permission.',
-        confirmText: 'Open Settings',
-      );
-      if (grant) {
-        await _deviceChannel.invokeMethod('openSystemPanel', {'panel': 'all_files'});
-      }
-    }
-
     try {
       final res = await _deviceChannel.invokeListMethod<dynamic>(
         'scanPhonePhotos',
@@ -118,23 +115,70 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
         for (final item in res) {
           final m = Map<String, dynamic>.from(item as Map);
           if (!existingPaths.contains(m['path'])) {
-            _photos.add({
-              'path': m['path'],
-              'hidden': m['hidden'] == true,
-            });
+            _photos.add({'path': m['path'], 'hidden': m['hidden'] == true});
             added++;
           }
         }
         await _saveMedia();
         setState(() {});
-        if (mounted) {
-          AppUi.showSnack(context, 'Scan complete: found $added photos (Total: ${_photos.length})');
-        }
+        if (mounted) AppUi.showSnack(context, 'Found $added new photos (Total: ${_photos.length})');
       }
     } catch (e) {
       if (mounted) AppUi.showSnack(context, 'Scan error: $e', isError: true);
     }
     if (mounted) setState(() => _scanningPhotos = false);
+  }
+
+  Future<void> _scanPhoneAudio() async {
+    setState(() => _scanningAudio = true);
+    await [Permission.audio, Permission.storage].request();
+    try {
+      final res = await _deviceChannel.invokeListMethod<dynamic>('scanPhoneAudio');
+      if (res != null && mounted) {
+        final existing = _tracks.map((e) => e['path']).toSet();
+        int added = 0;
+        for (final item in res) {
+          final m = Map<String, dynamic>.from(item as Map);
+          final path = m['path'] as String;
+          if (!existing.contains(path)) {
+            _tracks.add({'name': m['name'] as String, 'path': path});
+            added++;
+          }
+        }
+        await _saveMedia();
+        setState(() {});
+        if (mounted) AppUi.showSnack(context, 'Found $added new audio files (Total: ${_tracks.length})');
+      }
+    } catch (e) {
+      if (mounted) AppUi.showSnack(context, 'Audio scan error: $e', isError: true);
+    }
+    if (mounted) setState(() => _scanningAudio = false);
+  }
+
+  Future<void> _scanPhoneVideos() async {
+    setState(() => _scanningVideos = true);
+    await [Permission.videos, Permission.storage].request();
+    try {
+      final res = await _deviceChannel.invokeListMethod<dynamic>('scanPhoneVideos');
+      if (res != null && mounted) {
+        final existing = _videos.map((e) => e['path']).toSet();
+        int added = 0;
+        for (final item in res) {
+          final m = Map<String, dynamic>.from(item as Map);
+          final path = m['path'] as String;
+          if (!existing.contains(path)) {
+            _videos.add({'name': m['name'] as String, 'path': path});
+            added++;
+          }
+        }
+        await _saveMedia();
+        setState(() {});
+        if (mounted) AppUi.showSnack(context, 'Found $added new videos (Total: ${_videos.length})');
+      }
+    } catch (e) {
+      if (mounted) AppUi.showSnack(context, 'Video scan error: $e', isError: true);
+    }
+    if (mounted) setState(() => _scanningVideos = false);
   }
 
   Future<void> _capturePhoto() async {
@@ -149,10 +193,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
     final files = await _picker.pickMultiImage();
     if (files.isNotEmpty && mounted) {
       setState(() {
-        _photos.insertAll(
-          0,
-          files.map((e) => {'path': e.path, 'hidden': false}),
-        );
+        _photos.insertAll(0, files.map((e) => {'path': e.path, 'hidden': false}));
       });
       await _saveMedia();
     }
@@ -163,9 +204,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
     if (files.isNotEmpty && mounted) {
       setState(() {
         for (final f in files) {
-          if (f.path != null) {
-            _tracks.add({'name': f.name, 'path': f.path!});
-          }
+          if (f.path != null) _tracks.add({'name': f.name, 'path': f.path!});
         }
       });
       await _saveMedia();
@@ -175,12 +214,28 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
     }
   }
 
+  Future<void> _pickVideoFile() async {
+    final files = await FilePicker.pickFiles(type: FileType.video);
+    if (files.isNotEmpty && mounted && files.first.path != null) {
+      final v = {'name': files.first.name, 'path': files.first.path!};
+      setState(() => _videos.insert(0, v));
+      await _saveMedia();
+      if (mounted) _openVideoPlayer(v['path']!, v['name']!);
+    }
+  }
+
   Future<void> _playTrack(int index) async {
     if (index < 0 || index >= _tracks.length) return;
     final path = _tracks[index]['path']!;
     await _player.stop();
     await _player.play(DeviceFileSource(path));
     setState(() => _currentTrackIndex = index);
+  }
+
+  void _openVideoPlayer(String path, String name) {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => _VideoPlayerPage(path: path, title: name)),
+    );
   }
 
   String _fmtDur(Duration d) {
@@ -201,12 +256,13 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        title: const Text('Photos, Camera & Music'),
+        title: const Text('Photos, Audio & Videos'),
         bottom: TabBar(
           controller: _tabController,
           tabs: const [
-            Tab(icon: Icon(Icons.photo_camera), text: 'Photos & Hidden'),
-            Tab(icon: Icon(Icons.music_note), text: 'Music Player'),
+            Tab(icon: Icon(Icons.photo_camera), text: 'Photos'),
+            Tab(icon: Icon(Icons.music_note), text: 'Audio'),
+            Tab(icon: Icon(Icons.video_library), text: 'Videos'),
           ],
         ),
       ),
@@ -215,6 +271,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
         children: [
           _buildPhotosTab(),
           _buildMusicTab(),
+          _buildVideosTab(),
         ],
       ),
     );
@@ -304,25 +361,9 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                       onTap: () {
                         showDialog(
                           context: context,
-                          builder: (ctx) => Dialog(
+                          builder: (_) => Dialog(
                             backgroundColor: Colors.black,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                InteractiveViewer(
-                                  child: Image.file(File(p)),
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.all(8),
-                                  child: Text(
-                                    p,
-                                    style: const TextStyle(
-                                        fontSize: 10, color: Colors.white60),
-                                    maxLines: 2,
-                                  ),
-                                ),
-                              ],
-                            ),
+                            child: InteractiveViewer(child: Image.file(File(p))),
                           ),
                         );
                       },
@@ -331,11 +372,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                         children: [
                           ClipRRect(
                             borderRadius: BorderRadius.circular(8),
-                            child: Image.file(
-                              File(p),
-                              fit: BoxFit.cover,
-                              cacheWidth: 300,
-                            ),
+                            child: Image.file(File(p), fit: BoxFit.cover, cacheWidth: 300),
                           ),
                           if (isHidden)
                             Positioned(
@@ -371,10 +408,28 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
       children: [
         Padding(
           padding: const EdgeInsets.all(12),
-          child: FilledButton.icon(
-            onPressed: _pickMusicFiles,
-            icon: const Icon(Icons.library_music),
-            label: const Text('Add Local Song (Saved Permanently)'),
+          child: Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _scanningAudio ? null : _scanPhoneAudio,
+                  icon: _scanningAudio
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.radar),
+                  label: Text(_scanningAudio ? 'Scanning...' : 'Scan All Audio'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _pickMusicFiles,
+                icon: const Icon(Icons.library_music),
+                label: const Text('Pick'),
+              ),
+            ],
           ),
         ),
         if (currentTrack != null)
@@ -395,14 +450,12 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                         .toDouble()
                         .clamp(0, _duration.inSeconds.toDouble().clamp(1, 99999)),
                     max: _duration.inSeconds.toDouble().clamp(1, 99999),
-                    onChanged: (v) =>
-                        _player.seek(Duration(seconds: v.round())),
+                    onChanged: (v) => _player.seek(Duration(seconds: v.round())),
                   ),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(_fmtDur(_position),
-                          style: const TextStyle(fontSize: 12)),
+                      Text(_fmtDur(_position), style: const TextStyle(fontSize: 12)),
                       Row(
                         children: [
                           IconButton(
@@ -413,9 +466,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                           ),
                           IconButton(
                             iconSize: 36,
-                            icon: Icon(_isPlaying
-                                ? Icons.pause_circle
-                                : Icons.play_circle),
+                            icon: Icon(_isPlaying ? Icons.pause_circle : Icons.play_circle),
                             onPressed: () {
                               if (_isPlaying) {
                                 _player.pause();
@@ -432,8 +483,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                           ),
                         ],
                       ),
-                      Text(_fmtDur(_duration),
-                          style: const TextStyle(fontSize: 12)),
+                      Text(_fmtDur(_duration), style: const TextStyle(fontSize: 12)),
                     ],
                   ),
                 ],
@@ -444,7 +494,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
           child: _tracks.isEmpty
               ? const Center(
                   child: Text(
-                    'No songs loaded. Tap "Add Local Song" to play.',
+                    'Tap "Scan All Audio" to load all songs on your phone.',
                     style: TextStyle(color: Colors.white60),
                   ),
                 )
@@ -452,38 +502,137 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                   itemCount: _tracks.length,
                   itemBuilder: (context, idx) => ListTile(
                     leading: Icon(
-                      idx == _currentTrackIndex
-                          ? Icons.equalizer
-                          : Icons.music_note,
+                      idx == _currentTrackIndex ? Icons.equalizer : Icons.music_note,
                       color: idx == _currentTrackIndex
                           ? AppColors.gwenPink
                           : Colors.white70,
                     ),
-                    title: Text(_tracks[idx]['name'] ?? ''),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline,
-                          color: Colors.redAccent),
-                      onPressed: () async {
-                        final removed = _tracks[idx];
-                        setState(() => _tracks.removeAt(idx));
-                        await _saveMedia();
-                        if (!mounted) return;
-                        AppUi.showSnack(
-                          context,
-                          'Track removed',
-                          actionLabel: 'Restore',
-                          onAction: () async {
-                            setState(() => _tracks.insert(idx, removed));
-                            await _saveMedia();
-                          },
-                        );
-                      },
-                    ),
+                    title: Text(_tracks[idx]['name'] ?? '',
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
                     onTap: () => _playTrack(idx),
                   ),
                 ),
         ),
       ],
+    );
+  }
+
+  Widget _buildVideosTab() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _scanningVideos ? null : _scanPhoneVideos,
+                  icon: _scanningVideos
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.radar),
+                  label: Text(_scanningVideos ? 'Scanning...' : 'Scan All Videos'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _pickVideoFile,
+                icon: const Icon(Icons.video_file_outlined),
+                label: const Text('Pick'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _videos.isEmpty
+              ? const Center(
+                  child: Text(
+                    'Tap "Scan All Videos" to find and play all phone videos.',
+                    style: TextStyle(color: Colors.white60),
+                  ),
+                )
+              : ListView.builder(
+                  itemCount: _videos.length,
+                  itemBuilder: (context, idx) {
+                    final v = _videos[idx];
+                    return ListTile(
+                      leading: const Icon(Icons.play_circle_outline,
+                          color: AppColors.gwenCyan, size: 32),
+                      title: Text(v['name'] ?? '',
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(v['path'] ?? '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11)),
+                      onTap: () => _openVideoPlayer(v['path']!, v['name']!),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _VideoPlayerPage extends StatefulWidget {
+  final String path;
+  final String title;
+  const _VideoPlayerPage({required this.path, required this.title});
+
+  @override
+  State<_VideoPlayerPage> createState() => _VideoPlayerPageState();
+}
+
+class _VideoPlayerPageState extends State<_VideoPlayerPage> {
+  late final VideoPlayerController _controller;
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = VideoPlayerController.file(File(widget.path))
+      ..initialize().then((_) {
+        if (mounted) {
+          setState(() => _ready = true);
+          _controller.play();
+        }
+      });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(title: Text(widget.title)),
+      body: Center(
+        child: _ready
+            ? AspectRatio(
+                aspectRatio: _controller.value.aspectRatio,
+                child: VideoPlayer(_controller),
+              )
+            : const CircularProgressIndicator(),
+      ),
+      floatingActionButton: _ready
+          ? FloatingActionButton(
+              onPressed: () {
+                setState(() {
+                  _controller.value.isPlaying
+                      ? _controller.pause()
+                      : _controller.play();
+                });
+              },
+              child: Icon(_controller.value.isPlaying ? Icons.pause : Icons.play_arrow),
+            )
+          : null,
     );
   }
 }

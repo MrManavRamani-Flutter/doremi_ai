@@ -39,17 +39,24 @@ class ToolsHubScreen extends StatelessWidget {
       ),
       _ToolEntry(
         title: 'Photos & Camera',
-        subtitle: 'Take photos & manage gallery',
+        subtitle: 'Scan all & hidden photos',
         icon: Icons.photo_camera_outlined,
         color: AppColors.gwenPink,
         onTap: () => _push(context, const MediaCameraScreen(initialTab: 0)),
       ),
       _ToolEntry(
-        title: 'Music Player',
-        subtitle: 'Play local MP3 / audio files',
+        title: 'Audio & Music',
+        subtitle: 'Scan & play all phone audio',
         icon: Icons.music_note_outlined,
         color: Colors.purpleAccent,
         onTap: () => _push(context, const MediaCameraScreen(initialTab: 1)),
+      ),
+      _ToolEntry(
+        title: 'Video Player',
+        subtitle: 'Scan & play all phone videos',
+        icon: Icons.video_library_outlined,
+        color: Colors.deepOrangeAccent,
+        onTap: () => _push(context, const MediaCameraScreen(initialTab: 2)),
       ),
       _ToolEntry(
         title: 'Clock & Timer',

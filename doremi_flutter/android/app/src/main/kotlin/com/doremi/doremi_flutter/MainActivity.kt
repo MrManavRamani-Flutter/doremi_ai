@@ -323,6 +323,90 @@ class MainActivity : FlutterActivity() {
                             runOnUiThread { result.success(filesList) }
                         }.start()
                     }
+                    "scanPhoneAudio" -> {
+                        Thread {
+                            val list = mutableListOf<Map<String, Any>>()
+                            val seen = HashSet<String>()
+                            val audioExts = setOf("mp3", "wav", "m4a", "aac", "ogg", "flac")
+                            try {
+                                val projection = arrayOf(
+                                    MediaStore.Audio.Media.DATA,
+                                    MediaStore.Audio.Media.DISPLAY_NAME,
+                                    MediaStore.Audio.Media.SIZE
+                                )
+                                contentResolver.query(
+                                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                                    projection,
+                                    null,
+                                    null,
+                                    "${MediaStore.Audio.Media.DATE_MODIFIED} DESC"
+                                )?.use { cursor ->
+                                    val pathCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+                                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+                                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+                                    while (cursor.moveToNext() && list.size < 400) {
+                                        val p = cursor.getString(pathCol) ?: continue
+                                        if (seen.add(p) && File(p).exists()) {
+                                            list.add(
+                                                mapOf(
+                                                    "path" to p,
+                                                    "name" to (cursor.getString(nameCol) ?: File(p).name),
+                                                    "size" to cursor.getLong(sizeCol)
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            } catch (_: Exception) {}
+                            try {
+                                val root = Environment.getExternalStorageDirectory()
+                                scanDirForExt(root, audioExts, list, seen, maxItems = 500, maxDepth = 5, markHiddenFolders = false)
+                            } catch (_: Exception) {}
+                            runOnUiThread { result.success(list) }
+                        }.start()
+                    }
+                    "scanPhoneVideos" -> {
+                        Thread {
+                            val list = mutableListOf<Map<String, Any>>()
+                            val seen = HashSet<String>()
+                            val videoExts = setOf("mp4", "mkv", "mov", "avi", "webm", "3gp")
+                            try {
+                                val projection = arrayOf(
+                                    MediaStore.Video.Media.DATA,
+                                    MediaStore.Video.Media.DISPLAY_NAME,
+                                    MediaStore.Video.Media.SIZE
+                                )
+                                contentResolver.query(
+                                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                                    projection,
+                                    null,
+                                    null,
+                                    "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+                                )?.use { cursor ->
+                                    val pathCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATA)
+                                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+                                    while (cursor.moveToNext() && list.size < 300) {
+                                        val p = cursor.getString(pathCol) ?: continue
+                                        if (seen.add(p) && File(p).exists()) {
+                                            list.add(
+                                                mapOf(
+                                                    "path" to p,
+                                                    "name" to (cursor.getString(nameCol) ?: File(p).name),
+                                                    "size" to cursor.getLong(sizeCol)
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            } catch (_: Exception) {}
+                            try {
+                                val root = Environment.getExternalStorageDirectory()
+                                scanDirForExt(root, videoExts, list, seen, maxItems = 400, maxDepth = 5, markHiddenFolders = false)
+                            } catch (_: Exception) {}
+                            runOnUiThread { result.success(list) }
+                        }.start()
+                    }
                     "getDeepHardwareDiagnostics" -> {
                         try {
                             val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
