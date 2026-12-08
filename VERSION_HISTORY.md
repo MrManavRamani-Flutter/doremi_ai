@@ -4,7 +4,19 @@ Har ek update ke baad version number increment hota hai aur us version ke har ek
 
 ---
 
-## Current Mobile Release: `v2.4.0 (Build 32)` — 7-Mode Media & Doc UI, Format-Wise Auto-Scan Hubs, Persistent Background Recorder, Call History Sharing & Upgraded Settings
+## Current Mobile Release: `v2.5.0 (Build 33)` — Modern Zero-Duplicate UI, Strict Category Isolation & Password Save Removed
+- **Application ID:** `com.doremi.doremi_flutter` (`version: 2.5.0+33`)
+- **Platform:** Android (`compileSdk = 37`, verified on OPPO Reno 8T 5G / Android 15)
+
+| Category | Feature Name | Description & Behavior |
+| :--- | :--- | :--- |
+| **Modern Zero-Duplicate UI** | `OmniOsShell` | Removed repeated AppBar icons (`Theme Studio`, `Trash`, `Key`), duplicate Hero buttons, and duplicate Home/Files tiles so every tool lives cleanly in one place (`Home` for daily tools, `Files & Media` for files/media, `Schedule` for alarms/notes, `Settings` for appearance/recorder/logs). |
+| **Strict Category Isolation** | `MainActivity.kt`, `MediaCameraScreen`, `FileDocReaderScreen` | Enforced strict extension + non-zero file size checks so Photos only shows real images, Audio only shows audio, Videos only shows videos, and PDF/ZIP/Docs modes open strictly filtered to their own format. |
+| **Password Save Removed** | App-wide cleanup | Removed `AccountsVaultScreen`, `PasswordVaultScreen`, vault trash section, and vault voice route completely. |
+
+---
+
+### `v2.4.0 (Build 32)` — 7-Mode Media & Doc UI, Format-Wise Auto-Scan Hubs, Persistent Background Recorder, Call History Sharing & Upgraded Settings
 - **Application ID:** `com.doremi.doremi_flutter` (`version: 2.4.0+32`)
 - **Platform:** Android (`compileSdk = 37`, verified on OPPO Reno 8T 5G / Android 15)
 

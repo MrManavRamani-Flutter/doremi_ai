@@ -2,7 +2,7 @@
 
 ## Current Release
 - **App Name**: RoyalPixel 36 (`com.doremi.doremi_flutter`)
-- **Version**: `2.4.0 (Build 32)` (Android `versionCode: 32` — kept monotonic so `adb install -r` preserves user data without `INSTALL_FAILED_VERSION_DOWNGRADE`)
+- **Version**: `2.5.0 (Build 33)` (Android `versionCode: 33` — kept monotonic so `adb install -r` preserves user data without `INSTALL_FAILED_VERSION_DOWNGRADE`)
 
 ---
 

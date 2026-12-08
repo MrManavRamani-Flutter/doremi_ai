@@ -530,7 +530,6 @@ class MobileAssistantService extends ChangeNotifier {
         'cleaner': ['cleaner', 'security', 'storage', 'clean', 'cache'],
         'clock': ['clock', 'timer', 'stopwatch'],
         'translator': ['translate', 'translator', 'meaning'],
-        'vault': ['password', 'vault', 'lock'],
         'sos': ['sos', 'alert', 'flash', 'torch'],
       };
       for (final entry in toolRoutes.entries) {

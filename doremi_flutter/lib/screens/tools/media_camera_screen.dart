@@ -91,6 +91,10 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
     }
   }
 
+  static const _imgExts = {'JPG', 'JPEG', 'PNG', 'WEBP', 'HEIC', 'HEIF', 'GIF', 'BMP'};
+  static const _audExts = {'MP3', 'WAV', 'M4A', 'AAC', 'OGG', 'FLAC', 'OPUS', 'WMA', 'AMR', 'MID'};
+  static const _vidExts = {'MP4', 'MKV', 'MOV', 'AVI', 'WEBM', '3GP', 'M4V', 'WMV', 'FLV', 'TS'};
+
   String _extUpper(String path) {
     final seg = path.split('/').last;
     final dot = seg.lastIndexOf('.');
@@ -128,21 +132,30 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
     if (photosRaw != null) {
       _photos = (jsonDecode(photosRaw) as List<dynamic>)
           .map((e) => Map<String, dynamic>.from(e as Map))
-          .where((p) => File(p['path'] as String).existsSync())
+          .where((p) {
+            final path = p['path'] as String? ?? '';
+            return _imgExts.contains(_extUpper(path)) && File(path).existsSync();
+          })
           .toList();
     }
     final tracksRaw = prefs.getString('saved_tracks_v2');
     if (tracksRaw != null) {
       _tracks = (jsonDecode(tracksRaw) as List<dynamic>)
           .map((e) => Map<String, String>.from(e as Map))
-          .where((t) => File(t['path']!).existsSync())
+          .where((t) {
+            final path = t['path'] ?? '';
+            return _audExts.contains(_extUpper(path)) && File(path).existsSync();
+          })
           .toList();
     }
     final videosRaw = prefs.getString('saved_videos_v2');
     if (videosRaw != null) {
       _videos = (jsonDecode(videosRaw) as List<dynamic>)
           .map((e) => Map<String, String>.from(e as Map))
-          .where((v) => File(v['path']!).existsSync())
+          .where((v) {
+            final path = v['path'] ?? '';
+            return _vidExts.contains(_extUpper(path)) && File(path).existsSync();
+          })
           .toList();
     }
     if (mounted) setState(() {});
@@ -405,9 +418,10 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
       ..sort();
 
     final visiblePhotos = _photos.where((p) {
+      final path = p['path'] as String? ?? '';
+      if (!_imgExts.contains(_extUpper(path))) return false;
       if (_showHiddenOnly && p['hidden'] != true) return false;
-      if (_photoFormat != 'All' &&
-          _extUpper(p['path'] as String) != _photoFormat) {
+      if (_photoFormat != 'All' && _extUpper(path) != _photoFormat) {
         return false;
       }
       return true;

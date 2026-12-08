@@ -356,16 +356,19 @@ class MainActivity : FlutterActivity() {
                                         val p = cursor.getString(pathCol) ?: continue
                                         if (seen.add(p) && File(p).exists()) {
                                             val f = File(p)
-                                            val isHidden = p.contains("/.") || f.name.startsWith(".")
-                                            photos.add(
-                                                mapOf(
-                                                    "path" to p,
-                                                    "name" to (cursor.getString(nameCol) ?: f.name),
-                                                    "size" to cursor.getLong(sizeCol),
-                                                    "modified" to f.lastModified(),
-                                                    "hidden" to isHidden
+                                            val ext = f.extension.lowercase()
+                                            if (imageExts.contains(ext) && f.length() > 0) {
+                                                val isHidden = p.contains("/.") || f.name.startsWith(".")
+                                                photos.add(
+                                                    mapOf(
+                                                        "path" to p,
+                                                        "name" to (cursor.getString(nameCol) ?: f.name),
+                                                        "size" to cursor.getLong(sizeCol),
+                                                        "modified" to f.lastModified(),
+                                                        "hidden" to isHidden
+                                                    )
                                                 )
-                                            )
+                                            }
                                         }
                                     }
                                 }
@@ -1011,7 +1014,7 @@ class MainActivity : FlutterActivity() {
                 scanDirForExt(child, extSet, out, seen, maxItems, maxDepth, markHiddenFolders, depth + 1, isDirHidden)
             } else {
                 val ext = child.extension.lowercase()
-                if (extSet.contains(ext) && seen.add(child.absolutePath)) {
+                if (extSet.contains(ext) && child.length() > 0 && seen.add(child.absolutePath)) {
                     val hidden = isDirHidden || child.name.startsWith(".")
                     out.add(
                         mapOf(

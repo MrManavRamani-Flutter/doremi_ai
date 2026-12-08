@@ -14,7 +14,6 @@ class TrashBinScreen extends StatefulWidget {
 }
 
 class _TrashBinScreenState extends State<TrashBinScreen> {
-  List<Map<String, String>> _deletedAccounts = [];
   List<Map<String, dynamic>> _deletedMedia = []; // {'type': 'photo'|'audio'|'video', 'name':..., 'path':..., 'hidden':...}
   bool _loading = true;
 
@@ -26,15 +25,9 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
 
   Future<void> _loadTrash() async {
     final prefs = await SharedPreferences.getInstance();
-    final accRaw = prefs.getString('accounts_vault_trash_v2');
     final mediaRaw = prefs.getString('deleted_media_v2');
     if (mounted) {
       setState(() {
-        _deletedAccounts = accRaw == null
-            ? []
-            : (jsonDecode(accRaw) as List<dynamic>)
-                .map((e) => Map<String, String>.from(e as Map))
-                .toList();
         _deletedMedia = mediaRaw == null
             ? []
             : (jsonDecode(mediaRaw) as List<dynamic>)
@@ -42,24 +35,6 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                 .toList();
         _loading = false;
       });
-    }
-  }
-
-  Future<void> _restoreAccount(int idx) async {
-    final prefs = await SharedPreferences.getInstance();
-    final item = _deletedAccounts.removeAt(idx);
-    final activeRaw = prefs.getString('accounts_vault_v2');
-    final active = activeRaw == null
-        ? <Map<String, String>>[]
-        : (jsonDecode(activeRaw) as List<dynamic>)
-            .map((e) => Map<String, String>.from(e as Map))
-            .toList();
-    active.insert(0, item);
-    await prefs.setString('accounts_vault_v2', jsonEncode(active));
-    await prefs.setString('accounts_vault_trash_v2', jsonEncode(_deletedAccounts));
-    if (mounted) {
-      setState(() {});
-      AppUi.showSnack(context, 'Account restored!');
     }
   }
 
@@ -108,18 +83,16 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
     final ok = await AppUi.confirmDialog(
       context,
       title: 'Empty Entire Trash?',
-      message: 'All deleted Alarms, Notes, Accounts & Media items will be permanently removed from Trash.',
+      message: 'All deleted Alarms, Notes & Media items will be permanently removed from Trash.',
       confirmText: 'Empty Trash',
       isDestructive: true,
     );
     if (!ok || !mounted) return;
     await widget.service.emptyAlarmsAndNotesTrash();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('accounts_vault_trash_v2');
     await prefs.remove('deleted_media_v2');
     if (mounted) {
       setState(() {
-        _deletedAccounts.clear();
         _deletedMedia.clear();
       });
       AppUi.showSnack(context, 'Trash emptied!');
@@ -130,8 +103,7 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
   Widget build(BuildContext context) {
     final alarms = widget.service.deletedAlarms;
     final notes = widget.service.deletedNotes;
-    final totalCount =
-        alarms.length + notes.length + _deletedAccounts.length + _deletedMedia.length;
+    final totalCount = alarms.length + notes.length + _deletedMedia.length;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -219,35 +191,6 @@ class _TrashBinScreenState extends State<TrashBinScreen> {
                                     onPressed: () async {
                                       await widget.service.permanentDeleteNote(n.id);
                                       if (mounted) setState(() {});
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ),
-                          )),
-                    ],
-                    if (_deletedAccounts.isNotEmpty) ...[
-                      _sectionHeader('Deleted Accounts (${_deletedAccounts.length})'),
-                      ..._deletedAccounts.asMap().entries.map((e) => Card(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            child: ListTile(
-                              leading: const Icon(Icons.key_off, color: Colors.amber),
-                              title: Text(e.value['app'] ?? ''),
-                              subtitle: Text(e.value['user'] ?? ''),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  TextButton(
-                                    onPressed: () => _restoreAccount(e.key),
-                                    child: const Text('Restore'),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.close, color: Colors.redAccent),
-                                    onPressed: () async {
-                                      setState(() => _deletedAccounts.removeAt(e.key));
-                                      final prefs = await SharedPreferences.getInstance();
-                                      await prefs.setString('accounts_vault_trash_v2',
-                                          jsonEncode(_deletedAccounts));
                                     },
                                   ),
                                 ],

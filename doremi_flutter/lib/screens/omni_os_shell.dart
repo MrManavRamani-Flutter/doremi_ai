@@ -6,7 +6,6 @@ import '../theme/app_colors.dart';
 import '../theme/theme_manager.dart';
 import '../widgets/common_ui.dart';
 import '../widgets/media_view_modes.dart';
-import 'tools/accounts_vault_screen.dart';
 import 'tools/app_activity_log_screen.dart';
 import 'tools/calculator_screen.dart';
 import 'tools/calendar_screen.dart';
@@ -180,7 +179,6 @@ class _OmniOsShellState extends State<OmniOsShell> {
       'cleaner' => const SecurityCleanerScreen(),
       'clock' => const ClockToolsScreen(),
       'translator' => const OfflineTranslatorScreen(),
-      'vault' => const AccountsVaultScreen(),
       'sos' => const QuickAlertScreen(),
       _ => null,
     };
@@ -228,25 +226,10 @@ class _OmniOsShellState extends State<OmniOsShell> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Theme & Font Studio',
-            icon: const Icon(Icons.palette_outlined, color: AppColors.gwenPink),
-            onPressed: () => _push(const ThemeStudioScreen()),
-          ),
-          IconButton(
-            tooltip: 'Trash / Recycle Bin',
-            icon: const Icon(Icons.delete_sweep_outlined, color: Colors.amber),
-            onPressed: () => _push(TrashBinScreen(service: _service)),
-          ),
-          IconButton(
-            tooltip: 'Accounts & Passwords',
-            icon: const Icon(Icons.key_outlined, color: AppColors.gwenCyan),
-            onPressed: () => _push(const AccountsVaultScreen()),
-          ),
-          IconButton(
             tooltip: _service.isListening ? 'Stop Listening' : 'Voice Command',
             icon: Icon(
               _service.isListening ? Icons.mic : Icons.mic_none,
-              color: _service.isListening ? AppColors.gwenPink : Colors.white,
+              color: _service.isListening ? _themeMgr.current.primary : Colors.white,
             ),
             onPressed: _service.toggleListening,
           ),
@@ -368,18 +351,16 @@ class _OmniOsShellState extends State<OmniOsShell> {
 
   Widget _buildHomeDashboard() {
     final radius = _themeMgr.cardRadius;
+    final preset = _themeMgr.current;
     final tiles = [
-      ('Files & Folders', Icons.folder_open, AppColors.gwenCyan, const FolderExplorerScreen()),
-      ('Wi-Fi & BT', Icons.wifi, AppColors.gwenCyan, const ConnectivityManagerScreen()),
-      ('Contacts & Dialer', Icons.call, AppColors.gwenEmerald, const ContactsDialerScreen()),
-      ('Calculator', Icons.calculate, AppColors.gwenEmerald, const CalculatorScreen()),
+      ('Contacts & Call Rec', Icons.call, AppColors.gwenEmerald, const ContactsDialerScreen()),
       ('Gujarati Calendar', Icons.calendar_month, AppColors.gwenPink, const GujaratiEnglishCalendarScreen()),
       ('Clock & Timer', Icons.timer, AppColors.gwenCyan, const ClockToolsScreen()),
-      ('Translator', Icons.translate, Colors.lightBlueAccent, const OfflineTranslatorScreen()),
-      ('Cleaner & Sec', Icons.cleaning_services, Colors.tealAccent, const SecurityCleanerScreen()),
+      ('Calculator', Icons.calculate, AppColors.gwenEmerald, const CalculatorScreen()),
+      ('Offline Translator', Icons.translate, Colors.lightBlueAccent, const OfflineTranslatorScreen()),
+      ('Wi-Fi & Bluetooth', Icons.wifi, AppColors.gwenCyan, const ConnectivityManagerScreen()),
+      ('Cleaner & Security', Icons.cleaning_services, Colors.tealAccent, const SecurityCleanerScreen()),
       ('Quick Alert SOS', Icons.warning_amber, Colors.orangeAccent, const QuickAlertScreen()),
-      ('App Activity Logs', Icons.history_toggle_off, Colors.amber, const AppActivityLogScreen()),
-      ('Accounts & Vault', Icons.key, AppColors.gwenPink, const AccountsVaultScreen()),
     ];
 
     return ListView(
@@ -388,13 +369,16 @@ class _OmniOsShellState extends State<OmniOsShell> {
         Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular((radius + 4).clamp(6.0, 28.0)),
-            gradient: const LinearGradient(
-              colors: [Color(0xFF1F233A), Color(0xFF161828)],
+            gradient: LinearGradient(
+              colors: [
+                preset.surface,
+                preset.primary.withValues(alpha: 0.16),
+              ],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
             border: Border.all(
-              color: AppColors.gwenCyan.withValues(alpha: 0.35),
+              color: preset.primary.withValues(alpha: 0.35),
               width: 1.2,
             ),
           ),
@@ -406,19 +390,19 @@ class _OmniOsShellState extends State<OmniOsShell> {
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: AppColors.gwenEmerald.withValues(alpha: 0.16),
+                      color: preset.accent.withValues(alpha: 0.16),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: const Icon(Icons.health_and_safety,
-                        color: AppColors.gwenEmerald, size: 28),
+                    child: Icon(Icons.health_and_safety,
+                        color: preset.accent, size: 28),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${_themeMgr.appName} Control',
-                            style: TextStyle(
+                        Text('${_themeMgr.appName} Hub',
+                            style: const TextStyle(
                                 fontWeight: FontWeight.bold, fontSize: 16)),
                         Text(
                           _service.diagnostics.isEmpty
@@ -451,30 +435,6 @@ class _OmniOsShellState extends State<OmniOsShell> {
                     backgroundColor: Colors.white12,
                   ),
                 ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _push(TrashBinScreen(service: _service)),
-                      icon: const Icon(Icons.delete_sweep_outlined,
-                          size: 16, color: Colors.amber),
-                      label: const Text('Trash / Restore',
-                          style: TextStyle(fontSize: 12)),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _service.toggleListening,
-                      icon: const Icon(Icons.mic,
-                          size: 16, color: AppColors.gwenPink),
-                      label: const Text('Voice Cmd',
-                          style: TextStyle(fontSize: 12)),
-                    ),
-                  ),
-                ],
-              ),
             ],
           ),
         ),
@@ -560,14 +520,13 @@ class _OmniOsShellState extends State<OmniOsShell> {
 
   Widget _buildMediaFilesHub() {
     final items = [
-      ('Direct File & Folder Explorer', 'Browse every folder, sort by date ↑↓, format & 7 view styles', Icons.folder_open, AppColors.gwenCyan, const FolderExplorerScreen()),
-      ('Photos & Images (JPG, PNG, WEBP)', 'Format filter + Ultra-Zoom 100x lossless viewer', Icons.photo_library, AppColors.gwenPink, const MediaCameraScreen(initialTab: 0)),
-      ('Audio, Music & Call Recordings', 'MP3, M4A, WAV, AAC, FLAC with auto-sync & 7 UI views', Icons.library_music, Colors.purpleAccent, const MediaCameraScreen(initialTab: 1)),
-      ('Videos Player (MP4, MKV, MOV)', 'High-res in-app player with format filter & 7 UI views', Icons.video_library, Colors.deepOrangeAccent, const MediaCameraScreen(initialTab: 2)),
-      ('PDF Documents Only', 'Open directly to all scanned PDF files with reader', Icons.picture_as_pdf, Colors.redAccent, const FileDocReaderScreen(initialMode: 'pdf')),
-      ('ZIP & Archive Extractor', 'Open directly to ZIP/RAR archives & extract', Icons.folder_zip, Colors.amber, const FileDocReaderScreen(initialMode: 'zip')),
-      ('Office & Text Docs (DOCX, PPTX, TXT)', 'Read Word, PowerPoint, CSV, JSON, APK & decode', Icons.description, AppColors.gwenCyan, const FileDocReaderScreen(initialMode: 'doc')),
-      ('Saved Accounts & Quick-Fill Vault', 'App usernames, passwords & linked Phone/Email chips', Icons.key, AppColors.gwenEmerald, const AccountsVaultScreen()),
+      ('Direct Folder Explorer', 'Browse phone folders, sort by date ↑↓ & format', Icons.folder_open, AppColors.gwenCyan, const FolderExplorerScreen()),
+      ('Photos Only', 'JPG, PNG, WEBP, HEIC with 100x lossless zoom', Icons.photo_library, AppColors.gwenPink, const MediaCameraScreen(initialTab: 0)),
+      ('Audio & Recordings', 'MP3, M4A, WAV, AAC, FLAC with 7 UI views', Icons.library_music, Colors.purpleAccent, const MediaCameraScreen(initialTab: 1)),
+      ('Videos Only', 'MP4, MKV, MOV, WEBM high-res player', Icons.video_library, Colors.deepOrangeAccent, const MediaCameraScreen(initialTab: 2)),
+      ('PDF Documents Only', 'View & read all PDF files cleanly', Icons.picture_as_pdf, Colors.redAccent, const FileDocReaderScreen(initialMode: 'pdf')),
+      ('ZIP & Archives Only', 'Browse & extract ZIP, RAR, 7Z archives', Icons.folder_zip, Colors.amber, const FileDocReaderScreen(initialMode: 'zip')),
+      ('Office & Text Docs', 'DOCX, PPTX, TXT, CSV, JSON & APK', Icons.description, AppColors.gwenCyan, const FileDocReaderScreen(initialMode: 'doc')),
     ];
 
     return ListView.builder(
@@ -773,7 +732,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
                       color: activePreset.accent.withValues(alpha: 0.18),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Text('v2.4.0',
+                    child: Text('v2.5.0',
                         style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
@@ -1298,7 +1257,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
         const SizedBox(height: 14),
         ],
         Center(
-          child: Text('${_themeMgr.appName} v2.4.0 (Build 32)',
+          child: Text('${_themeMgr.appName} v2.5.0 (Build 33)',
               style: const TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],

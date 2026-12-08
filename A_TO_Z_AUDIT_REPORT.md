@@ -1,10 +1,17 @@
-# RoyalPixel 36 (`v2.4.0+32`) — Complete A-to-Z App & System Audit Report
+# RoyalPixel 36 (`v2.5.0+33`) — Complete A-to-Z App & System Audit Report
 
 ## 1. Release Scope
 - **App Name**: `RoyalPixel 36` (`com.doremi.doremi_flutter`)
-- **Version**: `v2.4.0 (Build 32)`
+- **Version**: `v2.5.0 (Build 33)`
 
-## 2. Static & Code Architecture Audit (`v2.4.0+32`)
+## 2. Static & Code Architecture Audit (`v2.5.0+33`)
+1. **Modern Zero-Duplicate Navigation (`OmniOsShell`)**:
+   - Removed duplicate AppBar icons (`Theme Studio`, `Trash`, `Key`), duplicate Hero buttons, and overlapping Home/Media tiles so each feature has one clean location.
+2. **Strict Category Isolation**:
+   - `MainActivity.kt` (`scanPhonePhotos` + `scanDirForExt`), `MediaCameraScreen`, and `FileDocReaderScreen` enforce strict extension and non-zero size checks so Photos only contains images, Audio only audio, Videos only videos, and PDF/ZIP/Office modes filter strictly.
+3. **Password Save Completely Removed**:
+   - Removed `AccountsVaultScreen`, `PasswordVaultScreen`, vault trash entries, and vault voice route.
+4. **Prior `v2.4.0` Improvements Retained**:
 1. **Format-Wise Media/Document Separation & 7 UI View Layouts**:
    - Implemented `MediaViewMode` + `MultiModeItemsView` (`media_view_modes.dart`) across `MediaCameraScreen`, `FileDocReaderScreen`, and `FolderExplorerScreen`, plus format-specific launchers (`PDFs Only`, `ZIP Archives`, `Office & Docs`, `Photos`, `Audio`, `Videos`) and automatic background incremental scans (`_autoScanIfStale` / `_loadCachedAndAutoScan`).
 2. **Background Recording Persistence & Call Recordings Playback/Share**:

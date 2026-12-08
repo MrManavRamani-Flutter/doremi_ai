@@ -2,7 +2,7 @@
 
 Offline-first Android personal utility, direct file/folder explorer, ultra-zoom lossless media suite, accounts vault, theme studio, and voice companion.
 
-- **Current Version:** `2.4.0+32`
+- **Current Version:** `2.5.0+33`
 - **Package ID:** `com.doremi.doremi_flutter`
 
 ## Key Directories

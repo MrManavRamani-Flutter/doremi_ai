@@ -46,20 +46,30 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
     }
   }
 
-  int _initialTabIndex() {
+  List<String> get _visibleFormatTabs {
     switch (widget.initialMode) {
       case 'pdf':
-        return 1;
-      case 'doc':
-        return 2;
-      case 'ppt':
-        return 3;
+        return const ['PDF'];
       case 'zip':
-        return 4;
-      case 'txt':
-        return 5;
+        return const ['ZIP'];
+      case 'doc':
+        return const ['DOC', 'PPT', 'TXT/CSV'];
       default:
-        return 0;
+        return _formats;
+    }
+  }
+
+  String get _headerTitle {
+    if (_fileName != null) return _fileName!;
+    switch (widget.initialMode) {
+      case 'pdf':
+        return 'PDF Documents Only';
+      case 'zip':
+        return 'ZIP & Archives Only';
+      case 'doc':
+        return 'Office & Text Docs';
+      default:
+        return 'File, ZIP & Document Reader';
     }
   }
 
@@ -343,7 +353,7 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
       backgroundColor: AppColors.background,
       appBar: AppBar(
         backgroundColor: AppColors.surface,
-        title: Text(_fileName ?? 'File, ZIP & Document Reader'),
+        title: Text(_headerTitle),
         actions: [
           if (_filePath != null)
             IconButton(
@@ -436,8 +446,7 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                         else
                           Expanded(
                             child: DefaultTabController(
-                              length: _formats.length,
-                              initialIndex: _initialTabIndex(),
+                              length: _visibleFormatTabs.length,
                               child: Column(
                                 children: [
                                   Padding(
@@ -460,19 +469,20 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                                       );
                                     }),
                                   ),
+                                  if (_visibleFormatTabs.length > 1)
                                     TabBar(
-                                    isScrollable: true,
-                                    tabs: _formats.map((fmt) {
-                                      final count = fmt == 'All'
-                                          ? _scannedFiles.length
-                                          : _scannedFiles
-                                              .where((f) =>
-                                                  _formatBucket(f['name'] as String) ==
-                                                  fmt)
-                                              .length;
-                                      return Tab(text: '$fmt ($count)');
-                                    }).toList(),
-                                  ),
+                                      isScrollable: true,
+                                      tabs: _visibleFormatTabs.map((fmt) {
+                                        final count = fmt == 'All'
+                                            ? _scannedFiles.length
+                                            : _scannedFiles
+                                                .where((f) =>
+                                                    _formatBucket(f['name'] as String) ==
+                                                    fmt)
+                                                .length;
+                                        return Tab(text: '$fmt ($count)');
+                                      }).toList(),
+                                    ),
                                   SizedBox(
                                     height: 38,
                                     child: ListView(
@@ -514,7 +524,7 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                                   ),
                                   Expanded(
                                     child: TabBarView(
-                                      children: _formats.map((fmt) {
+                                      children: _visibleFormatTabs.map((fmt) {
                                         final visible = _applySort(fmt == 'All'
                                             ? _scannedFiles
                                             : _scannedFiles

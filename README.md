@@ -1,6 +1,6 @@
 # RoyalPixel 36 — Offline-First Android Super-Companion & Utility OS
 
-> **Active Version:** `v2.4.0 (Build 32)` (`2.4.0+32`)  
+> **Active Version:** `v2.5.0 (Build 33)` (`2.5.0+33`)  
 > **Application ID:** `com.doremi.doremi_flutter`  
 > **Platform:** Android 8.0 – Android 15 (Tested on OPPO Reno 8T 5G / ColorOS 15)  
 > **Architecture:** 100% Offline-First Flutter + Native Android Kotlin MethodChannels & Foreground Service (`No External Servers`)
