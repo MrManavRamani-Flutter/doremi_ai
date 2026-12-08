@@ -4,6 +4,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -161,8 +162,15 @@ class MobileAssistantService extends ChangeNotifier {
   int periodicBatteryMinutes = 30;
   bool periodicBatteryEnabled = true;
 
+  static const _widgetChannel =
+      MethodChannel('com.doremi.doremi_flutter/widget');
+  static const _deviceChannel =
+      MethodChannel('com.doremi.doremi_flutter/device');
+
   List<NoteItem> notes = [];
+  List<NoteItem> deletedNotes = [];
   List<AlarmItem> alarms = [];
+  List<AlarmItem> deletedAlarms = [];
   List<DiagnosticResult> diagnostics = [];
   bool isRunningDiagnostics = false;
 
@@ -270,10 +278,26 @@ class MobileAssistantService extends ChangeNotifier {
           .toList();
     }
 
+    final delNotesRaw = prefs.getString('deletedNotes');
+    if (delNotesRaw != null) {
+      final list = jsonDecode(delNotesRaw) as List<dynamic>;
+      deletedNotes = list
+          .map((e) => NoteItem.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
+
     final alarmsRaw = prefs.getString('alarms');
     if (alarmsRaw != null) {
       final list = jsonDecode(alarmsRaw) as List<dynamic>;
       alarms = list
+          .map((e) => AlarmItem.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
+
+    final delAlarmsRaw = prefs.getString('deletedAlarms');
+    if (delAlarmsRaw != null) {
+      final list = jsonDecode(delAlarmsRaw) as List<dynamic>;
+      deletedAlarms = list
           .map((e) => AlarmItem.fromJson(e as Map<String, dynamic>))
           .toList();
     }
@@ -290,7 +314,17 @@ class MobileAssistantService extends ChangeNotifier {
     await prefs.setString(
         'notes', jsonEncode(notes.map((e) => e.toJson()).toList()));
     await prefs.setString(
+        'deletedNotes', jsonEncode(deletedNotes.map((e) => e.toJson()).toList()));
+    await prefs.setString(
         'alarms', jsonEncode(alarms.map((e) => e.toJson()).toList()));
+    await prefs.setString(
+        'deletedAlarms', jsonEncode(deletedAlarms.map((e) => e.toJson()).toList()));
+  }
+
+  Future<void> refreshHomeWidget() async {
+    try {
+      await _widgetChannel.invokeMethod('refreshWidget');
+    } catch (_) {}
   }
 
   Future<void> toggleListening() async {
@@ -540,6 +574,7 @@ class MobileAssistantService extends ChangeNotifier {
     try {
       batteryLevel = await _battery.batteryLevel;
       batteryState = await _battery.batteryState;
+      refreshHomeWidget();
       notifyListeners();
     } catch (_) {}
   }
@@ -663,10 +698,40 @@ class MobileAssistantService extends ChangeNotifier {
     }
   }
 
+  Future<void> editNote(String id, String newText, {DateTime? reminderTime}) async {
+    final idx = notes.indexWhere((n) => n.id == id);
+    if (idx != -1) {
+      notes[idx] = NoteItem(
+        id: id,
+        text: newText,
+        reminderTime: reminderTime,
+        isDone: notes[idx].isDone,
+        reminderTriggered: false,
+      );
+      await _saveData();
+      notifyListeners();
+    }
+  }
+
   Future<void> deleteNote(String id) async {
-    notes.removeWhere((n) => n.id == id);
-    await _saveData();
-    notifyListeners();
+    final idx = notes.indexWhere((n) => n.id == id);
+    if (idx != -1) {
+      final removed = notes.removeAt(idx);
+      deletedNotes.insert(0, removed);
+      if (deletedNotes.length > 25) deletedNotes.removeLast();
+      await _saveData();
+      notifyListeners();
+    }
+  }
+
+  Future<void> restoreNote(String id) async {
+    final idx = deletedNotes.indexWhere((n) => n.id == id);
+    if (idx != -1) {
+      final restored = deletedNotes.removeAt(idx);
+      notes.insert(0, restored);
+      await _saveData();
+      notifyListeners();
+    }
   }
 
   Future<void> addAlarm(int hour, int minute, String label) async {
@@ -682,6 +747,21 @@ class MobileAssistantService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> editAlarm(String id, int hour, int minute, String label) async {
+    final idx = alarms.indexWhere((a) => a.id == id);
+    if (idx != -1) {
+      alarms[idx] = AlarmItem(
+        id: id,
+        hour: hour,
+        minute: minute,
+        label: label.isEmpty ? 'Wake up!' : label,
+        enabled: alarms[idx].enabled,
+      );
+      await _saveData();
+      notifyListeners();
+    }
+  }
+
   Future<void> toggleAlarm(String id) async {
     final idx = alarms.indexWhere((a) => a.id == id);
     if (idx != -1) {
@@ -692,9 +772,24 @@ class MobileAssistantService extends ChangeNotifier {
   }
 
   Future<void> deleteAlarm(String id) async {
-    alarms.removeWhere((a) => a.id == id);
-    await _saveData();
-    notifyListeners();
+    final idx = alarms.indexWhere((a) => a.id == id);
+    if (idx != -1) {
+      final removed = alarms.removeAt(idx);
+      deletedAlarms.insert(0, removed);
+      if (deletedAlarms.length > 25) deletedAlarms.removeLast();
+      await _saveData();
+      notifyListeners();
+    }
+  }
+
+  Future<void> restoreAlarm(String id) async {
+    final idx = deletedAlarms.indexWhere((a) => a.id == id);
+    if (idx != -1) {
+      final restored = deletedAlarms.removeAt(idx);
+      alarms.add(restored);
+      await _saveData();
+      notifyListeners();
+    }
   }
 
   Future<void> updateBatterySettings({
@@ -808,19 +903,69 @@ class MobileAssistantService extends ChangeNotifier {
       ));
     }
 
-    // 6. Local Storage
+    // 6. Deep Hardware, RAM, Camera, Sensors & Storage Audit
+    try {
+      final hw = await _deviceChannel
+          .invokeMapMethod<String, dynamic>('getDeepHardwareDiagnostics');
+      if (hw != null) {
+        final totalRam = hw['totalRamMb'] ?? 0;
+        final availRam = hw['availRamMb'] ?? 0;
+        final lowMem = hw['lowMemory'] == true;
+        results.add(DiagnosticResult(
+          name: 'RAM & Memory Health',
+          passed: !lowMem,
+          detail: '${availRam}MB free / ${totalRam}MB total${lowMem ? " (Low Memory!)" : ""}',
+        ));
+
+        final temp = hw['batteryTempC'] ?? 0.0;
+        final volt = hw['batteryVoltageMv'] ?? 0;
+        final healthOk = hw['batteryHealthOk'] == true;
+        results.add(DiagnosticResult(
+          name: 'Battery Hardware',
+          passed: healthOk && (temp as num) < 45,
+          detail: '${temp}°C | ${volt}mV | Health: ${healthOk ? "Good" : "Check"}',
+        ));
+
+        final camCount = hw['cameraCount'] ?? 0;
+        final hasFlash = hw['hasFlash'] == true;
+        results.add(DiagnosticResult(
+          name: 'Camera & Flashlight',
+          passed: (camCount as num) > 0,
+          detail: '$camCount cameras detected | Flash: ${hasFlash ? "OK" : "Missing"}',
+        ));
+
+        final sensorsOk = hw['hasAccel'] == true &&
+            hw['hasGyro'] == true &&
+            hw['hasMag'] == true &&
+            hw['hasProx'] == true &&
+            hw['hasLight'] == true;
+        results.add(DiagnosticResult(
+          name: 'All Hardware Sensors',
+          passed: sensorsOk,
+          detail: 'Accel:${hw['hasAccel']} Gyro:${hw['hasGyro']} Mag:${hw['hasMag']} Prox:${hw['hasProx']} Light:${hw['hasLight']}',
+        ));
+
+        results.add(DiagnosticResult(
+          name: 'Mic & Haptic Vibrator',
+          passed: hw['hasMic'] == true && hw['hasVibrator'] == true,
+          detail: 'Mic: ${hw['hasMic'] == true ? "OK" : "Issue"} | Vibrator: ${hw['hasVibrator'] == true ? "OK" : "Issue"}',
+        ));
+      }
+    } catch (_) {}
+
+    // 7. Local Storage
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('_diag_test', 'ok');
       final val = prefs.getString('_diag_test');
       results.add(DiagnosticResult(
-        name: 'Local Storage',
+        name: 'Permanent Local Storage',
         passed: val == 'ok',
         detail: val == 'ok' ? 'Read/Write OK' : 'Failed',
       ));
     } catch (e) {
       results.add(DiagnosticResult(
-        name: 'Local Storage',
+        name: 'Permanent Local Storage',
         passed: false,
         detail: 'Error: $e',
       ));
@@ -830,7 +975,6 @@ class MobileAssistantService extends ChangeNotifier {
     isRunningDiagnostics = false;
     notifyListeners();
 
-    final passedCount = results.where((r) => r.passed).length;
     await playVoiceClip('voices/doremi_check_done.mp3');
   }
 

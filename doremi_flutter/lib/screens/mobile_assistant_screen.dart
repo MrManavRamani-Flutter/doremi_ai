@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/mobile_assistant_service.dart';
 import '../theme/app_colors.dart';
+import '../widgets/common_ui.dart';
 import 'tools/tools_hub_screen.dart';
 
 class MobileAssistantScreen extends StatefulWidget {
@@ -61,24 +62,25 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _showAddAlarmDialog() async {
+  Future<void> _showAlarmDialog({AlarmItem? existing}) async {
     final picked = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.now(),
+      initialTime: existing != null
+          ? TimeOfDay(hour: existing.hour, minute: existing.minute)
+          : TimeOfDay.now(),
     );
     if (picked == null || !mounted) return;
 
-    final labelController = TextEditingController(text: 'Good morning! Time to wake up!');
+    final labelController = TextEditingController(
+        text: existing?.label ?? 'Good morning! Time to wake up!');
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: const Text('Alarm Label'),
+        title: Text(existing == null ? 'Alarm Label' : 'Edit Alarm'),
         content: TextField(
           controller: labelController,
           decoration: const InputDecoration(
-            hintText: 'What should Dorami say?',
-            border: OutlineInputBorder(),
+            hintText: 'What should Doremi say?',
           ),
         ),
         actions: [
@@ -88,31 +90,41 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Set Alarm'),
+            child: Text(existing == null ? 'Set Alarm' : 'Save'),
           ),
         ],
       ),
     );
 
     if (confirmed == true) {
-      await _service.addAlarm(
-        picked.hour,
-        picked.minute,
-        labelController.text.trim(),
-      );
+      if (existing == null) {
+        await _service.addAlarm(
+          picked.hour,
+          picked.minute,
+          labelController.text.trim(),
+        );
+        if (mounted) AppUi.showSnack(context, 'Alarm added!');
+      } else {
+        await _service.editAlarm(
+          existing.id,
+          picked.hour,
+          picked.minute,
+          labelController.text.trim(),
+        );
+        if (mounted) AppUi.showSnack(context, 'Alarm updated!');
+      }
     }
   }
 
-  Future<void> _showAddNoteDialog() async {
-    final noteController = TextEditingController();
-    DateTime? reminderTime;
+  Future<void> _showNoteDialog({NoteItem? existing}) async {
+    final noteController = TextEditingController(text: existing?.text ?? '');
+    DateTime? reminderTime = existing?.reminderTime;
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: AppColors.surface,
-          title: const Text('Add Note & Reminder'),
+          title: Text(existing == null ? 'Add Note & Reminder' : 'Edit Note'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -121,7 +133,6 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
                 maxLines: 3,
                 decoration: const InputDecoration(
                   hintText: 'Write your note...',
-                  border: OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 12),
@@ -139,7 +150,9 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
                     onPressed: () async {
                       final t = await showTimePicker(
                         context: ctx,
-                        initialTime: TimeOfDay.now(),
+                        initialTime: reminderTime != null
+                            ? TimeOfDay.fromDateTime(reminderTime!)
+                            : TimeOfDay.now(),
                       );
                       if (t != null) {
                         final now = DateTime.now();
@@ -167,7 +180,14 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
               onPressed: () async {
                 final text = noteController.text.trim();
                 if (text.isNotEmpty) {
-                  await _service.addNote(text, reminderTime: reminderTime);
+                  if (existing == null) {
+                    await _service.addNote(text, reminderTime: reminderTime);
+                    if (mounted) AppUi.showSnack(context, 'Note saved!');
+                  } else {
+                    await _service.editNote(existing.id, text,
+                        reminderTime: reminderTime);
+                    if (mounted) AppUi.showSnack(context, 'Note updated!');
+                  }
                 }
                 if (ctx.mounted) Navigator.pop(ctx);
               },
@@ -332,13 +352,13 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
       ),
       floatingActionButton: _tabIndex == 0
           ? FloatingActionButton.extended(
-              onPressed: _showAddAlarmDialog,
+              onPressed: () => _showAlarmDialog(),
               icon: const Icon(Icons.add_alarm),
               label: const Text('Add Alarm'),
             )
           : _tabIndex == 1
               ? FloatingActionButton.extended(
-                  onPressed: _showAddNoteDialog,
+                  onPressed: () => _showNoteDialog(),
                   icon: const Icon(Icons.note_add),
                   label: const Text('Add Note'),
                 )
@@ -414,9 +434,9 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
         else
           ..._service.alarms.map(
             (alarm) => Card(
-              color: AppColors.surface,
               margin: const EdgeInsets.only(bottom: 10),
               child: ListTile(
+                onTap: () => _showAlarmDialog(existing: alarm),
                 title: Text(
                   alarm.formattedTime,
                   style: const TextStyle(
@@ -424,7 +444,7 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                subtitle: Text(alarm.label),
+                subtitle: Text('${alarm.label} (Tap to edit)'),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -435,13 +455,54 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
                     IconButton(
                       icon: const Icon(Icons.delete_outline,
                           color: Colors.redAccent),
-                      onPressed: () => _service.deleteAlarm(alarm.id),
+                      onPressed: () async {
+                        final ok = await AppUi.confirmDialog(
+                          context,
+                          title: 'Delete Alarm?',
+                          message: 'Delete alarm at ${alarm.formattedTime}?',
+                          confirmText: 'Delete',
+                          isDestructive: true,
+                        );
+                        if (!ok || !mounted) return;
+                        await _service.deleteAlarm(alarm.id);
+                        if (!mounted) return;
+                        AppUi.showSnack(
+                          context,
+                          'Alarm deleted',
+                          actionLabel: 'Restore',
+                          onAction: () => _service.restoreAlarm(alarm.id),
+                        );
+                      },
                     ),
                   ],
                 ),
               ),
             ),
           ),
+        if (_service.deletedAlarms.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          ExpansionTile(
+            title: Text(
+              'Recently Deleted Alarms (${_service.deletedAlarms.length})',
+              style: const TextStyle(fontSize: 14, color: Colors.white70),
+            ),
+            children: _service.deletedAlarms
+                .map(
+                  (a) => ListTile(
+                    dense: true,
+                    title: Text('${a.formattedTime} — ${a.label}'),
+                    trailing: TextButton(
+                      onPressed: () {
+                        _service.restoreAlarm(a.id);
+                        AppUi.showSnack(context, 'Alarm restored!');
+                      },
+                      child: const Text('Restore'),
+                    ),
+                  ),
+                )
+                .toList(),
+          ),
+        ],
         const SizedBox(height: 16),
         const Text(
           'Real Voice Clips (Tap to Play)',
@@ -466,7 +527,7 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
   }
 
   Widget _buildNotesTab() {
-    if (_service.notes.isEmpty) {
+    if (_service.notes.isEmpty && _service.deletedNotes.isEmpty) {
       return const Center(
         child: Text(
           'No notes yet.\nTap "Add Note" to save a note or reminder.',
@@ -476,50 +537,98 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
       );
     }
 
-    return ListView.builder(
+    return ListView(
       padding: const EdgeInsets.all(16),
-      itemCount: _service.notes.length,
-      itemBuilder: (context, index) {
-        final note = _service.notes[index];
-        final rem = note.reminderTime;
-        final remText = rem == null
-            ? 'No reminder'
-            : 'Reminder: ${rem.hour.toString().padLeft(2, '0')}:${rem.minute.toString().padLeft(2, '0')}';
-
-        return Card(
-          color: AppColors.surface,
-          margin: const EdgeInsets.only(bottom: 10),
-          child: ListTile(
-            leading: Checkbox(
-              value: note.isDone,
-              onChanged: (_) => _service.toggleNoteDone(note.id),
-            ),
-            title: Text(
-              note.text,
-              style: TextStyle(
-                decoration:
-                    note.isDone ? TextDecoration.lineThrough : null,
+      children: [
+        if (_service.notes.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 32),
+            child: Center(
+              child: Text(
+                'No active notes.',
+                style: TextStyle(color: Colors.white60),
               ),
             ),
-            subtitle: Text(remText),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  tooltip: 'Speak Note',
-                  icon: const Icon(Icons.volume_up_outlined),
-                  onPressed: () => _service.speak('Note: ${note.text}'),
-                ),
-                IconButton(
-                  icon:
-                      const Icon(Icons.delete_outline, color: Colors.redAccent),
-                  onPressed: () => _service.deleteNote(note.id),
-                ),
-              ],
-            ),
           ),
-        );
-      },
+        ..._service.notes.map((note) {
+          final rem = note.reminderTime;
+          final remText = rem == null
+              ? 'Tap to edit • No reminder'
+              : 'Reminder: ${rem.hour.toString().padLeft(2, '0')}:${rem.minute.toString().padLeft(2, '0')}';
+
+          return Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            child: ListTile(
+              onTap: () => _showNoteDialog(existing: note),
+              leading: Checkbox(
+                value: note.isDone,
+                onChanged: (_) => _service.toggleNoteDone(note.id),
+              ),
+              title: Text(
+                note.text,
+                style: TextStyle(
+                  decoration: note.isDone ? TextDecoration.lineThrough : null,
+                ),
+              ),
+              subtitle: Text(remText),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Speak Note',
+                    icon: const Icon(Icons.volume_up_outlined),
+                    onPressed: () => _service.speak('Note: ${note.text}'),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline,
+                        color: Colors.redAccent),
+                    onPressed: () async {
+                      final ok = await AppUi.confirmDialog(
+                        context,
+                        title: 'Delete Note?',
+                        message: 'Move "${note.text}" to Trash?',
+                        confirmText: 'Delete',
+                        isDestructive: true,
+                      );
+                      if (!ok || !mounted) return;
+                      await _service.deleteNote(note.id);
+                      if (!mounted) return;
+                      AppUi.showSnack(
+                        context,
+                        'Note deleted',
+                        actionLabel: 'Restore',
+                        onAction: () => _service.restoreNote(note.id),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+        if (_service.deletedNotes.isNotEmpty)
+          ExpansionTile(
+            title: Text(
+              'Recently Deleted Notes (${_service.deletedNotes.length})',
+              style: const TextStyle(fontSize: 14, color: Colors.white70),
+            ),
+            children: _service.deletedNotes
+                .map(
+                  (n) => ListTile(
+                    dense: true,
+                    title: Text(n.text, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    trailing: TextButton(
+                      onPressed: () {
+                        _service.restoreNote(n.id);
+                        AppUi.showSnack(context, 'Note restored!');
+                      },
+                      child: const Text('Restore'),
+                    ),
+                  ),
+                )
+                .toList(),
+          ),
+      ],
     );
   }
 

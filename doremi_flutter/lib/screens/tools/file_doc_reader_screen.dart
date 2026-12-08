@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:xml/xml.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/common_ui.dart';
 
 class FileDocReaderScreen extends StatefulWidget {
   final String initialMode; // 'all', 'pdf', 'doc', 'ppt', 'zip'
@@ -33,6 +34,42 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
   int _pdfPageCount = 0;
   int _pdfCurrentPage = 0;
   Uint8List? _pdfPageImage;
+
+  // Scanned files list
+  List<Map<String, dynamic>> _scannedFiles = [];
+  bool _scanning = false;
+
+  Future<void> _scanPhoneFiles() async {
+    setState(() => _scanning = true);
+    try {
+      final res = await _deviceChannel.invokeListMethod<dynamic>(
+        'scanPhoneFiles',
+        {
+          'extensions': [
+            'pdf',
+            'doc',
+            'docx',
+            'ppt',
+            'pptx',
+            'zip',
+            'txt',
+            'csv',
+            'json',
+          ],
+        },
+      );
+      if (res != null && mounted) {
+        setState(() {
+          _scannedFiles =
+              res.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        });
+        AppUi.showSnack(context, 'Found ${_scannedFiles.length} files on phone');
+      }
+    } catch (e) {
+      if (mounted) AppUi.showSnack(context, 'Scan failed: $e', isError: true);
+    }
+    if (mounted) setState(() => _scanning = false);
+  }
 
   Future<void> _pickFile() async {
     final files = await FilePicker.pickFiles(type: FileType.any);
@@ -199,6 +236,16 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
         backgroundColor: AppColors.surface,
         title: Text(_fileName ?? 'File, ZIP & Document Reader'),
         actions: [
+          if (_filePath != null)
+            IconButton(
+              tooltip: 'Close File',
+              icon: const Icon(Icons.close),
+              onPressed: () => setState(() {
+                _filePath = null;
+                _fileName = null;
+                _error = null;
+              }),
+            ),
           IconButton(
             tooltip: 'Open File',
             icon: const Icon(Icons.folder_open),
@@ -216,29 +263,79 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                   ),
                 )
               : _filePath == null
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.description_outlined,
-                                size: 64, color: AppColors.gwenCyan),
-                            const SizedBox(height: 12),
-                            const Text(
-                              'Offline File, ZIP, PDF, DOCX & PPTX Reader\n(Supports password-protected ZIPs)',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: Colors.white70),
-                            ),
-                            const SizedBox(height: 16),
-                            FilledButton.icon(
-                              onPressed: _pickFile,
-                              icon: const Icon(Icons.file_open),
-                              label: const Text('Browse Phone Files'),
-                            ),
-                          ],
+                  ? Column(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: _scanning ? null : _scanPhoneFiles,
+                                  icon: _scanning
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2),
+                                        )
+                                      : const Icon(Icons.radar),
+                                  label: Text(_scanning
+                                      ? 'Scanning...'
+                                      : 'Scan All Files'),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              OutlinedButton.icon(
+                                onPressed: _pickFile,
+                                icon: const Icon(Icons.file_open),
+                                label: const Text('Pick File'),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
+                        Expanded(
+                          child: _scannedFiles.isEmpty
+                              ? const Center(
+                                  child: Padding(
+                                    padding: EdgeInsets.all(24),
+                                    child: Text(
+                                      'Tap "Scan All Files" to list PDF, DOCX, PPTX, ZIP, TXT, CSV & JSON files on your phone.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(color: Colors.white60),
+                                    ),
+                                  ),
+                                )
+                              : ListView.builder(
+                                  itemCount: _scannedFiles.length,
+                                  itemBuilder: (context, idx) {
+                                    final f = _scannedFiles[idx];
+                                    final name = f['name'] as String;
+                                    final path = f['path'] as String;
+                                    final sizeKb =
+                                        ((f['size'] as num) / 1024).toStringAsFixed(1);
+                                    return ListTile(
+                                      leading: Icon(
+                                        name.toLowerCase().endsWith('.zip')
+                                            ? Icons.folder_zip
+                                            : name.toLowerCase().endsWith('.pdf')
+                                                ? Icons.picture_as_pdf
+                                                : Icons.description,
+                                        color: AppColors.gwenCyan,
+                                      ),
+                                      title: Text(name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis),
+                                      subtitle: Text('$sizeKb KB • $path',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 11)),
+                                      onTap: () => _openFile(path, name),
+                                    );
+                                  },
+                                ),
+                        ),
+                      ],
                     )
                   : _buildReaderBody(),
     );

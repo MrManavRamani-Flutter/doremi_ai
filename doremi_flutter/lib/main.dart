@@ -7,6 +7,7 @@ import 'screens/mobile_assistant_screen.dart';
 import 'services/native_bridge.dart';
 import 'services/backend_service.dart';
 import 'theme/app_colors.dart';
+import 'theme/app_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,21 +23,24 @@ class DoremiApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
     return MaterialApp(
-      title: 'Doremi AI Studio',
+      title: 'Doremi AI OS',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: Colors.transparent,
-        colorScheme: const ColorScheme.dark(
-          primary: AppColors.primary,
-          secondary: AppColors.secondary,
-          surface: AppColors.surface,
-        ),
-        fontFamily: '.SF Pro Text',
-        useMaterial3: true,
-      ),
-      home: (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
+      theme: isMobile
+          ? AppTheme.darkTheme()
+          : ThemeData(
+              brightness: Brightness.dark,
+              scaffoldBackgroundColor: Colors.transparent,
+              colorScheme: const ColorScheme.dark(
+                primary: AppColors.primary,
+                secondary: AppColors.secondary,
+                surface: AppColors.surface,
+              ),
+              fontFamily: '.SF Pro Text',
+              useMaterial3: true,
+            ),
+      home: isMobile
           ? const MobileAssistantScreen()
           : ValueListenableBuilder<String>(
               valueListenable: NativeBridge.windowModeNotifier,

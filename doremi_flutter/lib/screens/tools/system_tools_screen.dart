@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:archive/archive.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/common_ui.dart';
 
 /// 1. Wi-Fi, Internet & Bluetooth Manager
 class ConnectivityManagerScreen extends StatefulWidget {
@@ -652,7 +654,7 @@ class _OfflineTranslatorScreenState extends State<OfflineTranslatorScreen> {
   }
 }
 
-/// 6. Password Vault & Saved Password File Reader
+/// 6. Password Vault, File Reader & ZIP Password Finder
 class PasswordVaultScreen extends StatefulWidget {
   const PasswordVaultScreen({super.key});
 
@@ -662,7 +664,9 @@ class PasswordVaultScreen extends StatefulWidget {
 
 class _PasswordVaultScreenState extends State<PasswordVaultScreen> {
   List<Map<String, String>> _entries = [];
+  List<Map<String, String>> _deletedEntries = [];
   bool _obscureAll = true;
+  String _searchQuery = '';
 
   @override
   void initState() {
@@ -673,12 +677,19 @@ class _PasswordVaultScreenState extends State<PasswordVaultScreen> {
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('password_vault');
-    if (raw != null && mounted) {
-      final decoded = jsonDecode(raw) as List<dynamic>;
+    final delRaw = prefs.getString('password_vault_trash');
+    if (mounted) {
       setState(() {
-        _entries = decoded
-            .map((e) => Map<String, String>.from(e as Map))
-            .toList();
+        if (raw != null) {
+          _entries = (jsonDecode(raw) as List<dynamic>)
+              .map((e) => Map<String, String>.from(e as Map))
+              .toList();
+        }
+        if (delRaw != null) {
+          _deletedEntries = (jsonDecode(delRaw) as List<dynamic>)
+              .map((e) => Map<String, String>.from(e as Map))
+              .toList();
+        }
       });
     }
   }
@@ -686,26 +697,29 @@ class _PasswordVaultScreenState extends State<PasswordVaultScreen> {
   Future<void> _save() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('password_vault', jsonEncode(_entries));
+    await prefs.setString('password_vault_trash', jsonEncode(_deletedEntries));
   }
 
-  Future<void> _addManual() async {
-    final siteCtrl = TextEditingController();
-    final userCtrl = TextEditingController();
-    final passCtrl = TextEditingController();
+  Future<void> _addOrEdit({int? editIndex}) async {
+    final existing = editIndex != null ? _entries[editIndex] : null;
+    final siteCtrl = TextEditingController(text: existing?['site'] ?? '');
+    final userCtrl = TextEditingController(text: existing?['user'] ?? '');
+    final passCtrl = TextEditingController(text: existing?['pass'] ?? '');
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: const Text('Save Password Locally'),
+        title: Text(existing == null ? 'Save Password Locally' : 'Edit Password'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
                 controller: siteCtrl,
                 decoration: const InputDecoration(labelText: 'App / Website')),
+            const SizedBox(height: 8),
             TextField(
                 controller: userCtrl,
                 decoration: const InputDecoration(labelText: 'Username / Email')),
+            const SizedBox(height: 8),
             TextField(
                 controller: passCtrl,
                 decoration: const InputDecoration(labelText: 'Password')),
@@ -718,14 +732,20 @@ class _PasswordVaultScreenState extends State<PasswordVaultScreen> {
             onPressed: () async {
               if (siteCtrl.text.trim().isNotEmpty &&
                   passCtrl.text.trim().isNotEmpty) {
+                final entry = {
+                  'site': siteCtrl.text.trim(),
+                  'user': userCtrl.text.trim(),
+                  'pass': passCtrl.text.trim(),
+                };
                 setState(() {
-                  _entries.insert(0, {
-                    'site': siteCtrl.text.trim(),
-                    'user': userCtrl.text.trim(),
-                    'pass': passCtrl.text.trim(),
-                  });
+                  if (editIndex != null) {
+                    _entries[editIndex] = entry;
+                  } else {
+                    _entries.insert(0, entry);
+                  }
                 });
                 await _save();
+                if (mounted) AppUi.showSnack(context, 'Password saved!');
               }
               if (ctx.mounted) Navigator.pop(ctx);
             },
@@ -760,19 +780,82 @@ class _PasswordVaultScreenState extends State<PasswordVaultScreen> {
     await _save();
     if (!mounted) return;
     setState(() {});
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Imported $added entries from file!')),
-    );
+    AppUi.showSnack(context, 'Imported $added password entries!');
+  }
+
+  Future<void> _findZipPassword() async {
+    final files = await FilePicker.pickFiles(type: FileType.any);
+    if (files.isEmpty || files.first.path == null) return;
+    final path = files.first.path!;
+    if (!path.toLowerCase().endsWith('.zip')) {
+      if (mounted) AppUi.showSnack(context, 'Please select a .zip file', isError: true);
+      return;
+    }
+
+    final bytes = await File(path).readAsBytes();
+    final candidates = <String>{
+      ..._entries.map((e) => e['pass'] ?? '').where((p) => p.isNotEmpty),
+      '1234', '0000', '123456', '12345678', 'password', 'admin', 'doremi',
+    };
+
+    String? matched;
+    for (final p in candidates) {
+      try {
+        final arc = ZipDecoder().decodeBytes(bytes, password: p);
+        if (arc.files.isNotEmpty) {
+          matched = p;
+          break;
+        }
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
+    if (matched != null) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Password Found!'),
+          content: SelectableText('Matched password: $matched'),
+          actions: [
+            FilledButton(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: matched!));
+                Navigator.pop(ctx);
+                AppUi.showSnack(context, 'Password copied!');
+              },
+              child: const Text('Copy & Close'),
+            ),
+          ],
+        ),
+      );
+    } else {
+      AppUi.showSnack(
+        context,
+        'No saved password matched (${candidates.length} tested).',
+        isError: true,
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final filtered = _entries.where((item) {
+      if (_searchQuery.isEmpty) return true;
+      final q = _searchQuery.toLowerCase();
+      return (item['site'] ?? '').toLowerCase().contains(q) ||
+          (item['user'] ?? '').toLowerCase().contains(q);
+    }).toList();
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: AppColors.surface,
-        title: const Text('Password Vault & File Reader'),
+        title: const Text('Password Vault & Finder'),
         actions: [
+          IconButton(
+            tooltip: 'Find Locked ZIP Password',
+            icon: const Icon(Icons.key),
+            onPressed: _findZipPassword,
+          ),
           IconButton(
             tooltip: _obscureAll ? 'Show Passwords' : 'Hide Passwords',
             icon: Icon(_obscureAll ? Icons.visibility : Icons.visibility_off),
@@ -786,63 +869,160 @@ class _PasswordVaultScreenState extends State<PasswordVaultScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _addManual,
+        onPressed: () => _addOrEdit(),
         icon: const Icon(Icons.add),
         label: const Text('Add Password'),
       ),
-      body: _entries.isEmpty
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.lock_outline,
-                        size: 56, color: AppColors.gwenPink),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Save passwords locally or import saved password files (CSV / TXT / JSON).',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white70),
-                    ),
-                    const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                      onPressed: _importPasswordFile,
-                      icon: const Icon(Icons.folder_open),
-                      label: const Text('Read Password File'),
-                    ),
-                  ],
-                ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+            child: TextField(
+              onChanged: (v) => setState(() => _searchQuery = v),
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Search saved passwords...',
               ),
-            )
-          : ListView.builder(
-              padding: const EdgeInsets.all(12),
-              itemCount: _entries.length,
-              itemBuilder: (context, idx) {
-                final item = _entries[idx];
-                return Card(
-                  color: AppColors.surface,
-                  margin: const EdgeInsets.only(bottom: 8),
-                  child: ListTile(
-                    title: Text(item['site'] ?? ''),
-                    subtitle: Text(
-                      '${item['user'] ?? ''}\nPass: ${_obscureAll ? '••••••••' : (item['pass'] ?? '')}',
-                    ),
-                    isThreeLine: true,
-                    trailing: IconButton(
-                      icon: const Icon(Icons.copy),
-                      onPressed: () {
-                        Clipboard.setData(
-                            ClipboardData(text: item['pass'] ?? ''));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Password copied!')),
-                        );
-                      },
-                    ),
-                  ),
-                );
-              },
             ),
+          ),
+          Expanded(
+            child: _entries.isEmpty && _deletedEntries.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.lock_outline,
+                              size: 56, color: AppColors.gwenPink),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Save passwords, read password files (CSV/TXT), or test saved passwords on locked ZIP files.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.white70),
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: _importPasswordFile,
+                                icon: const Icon(Icons.folder_open),
+                                label: const Text('Read File'),
+                              ),
+                              FilledButton.tonalIcon(
+                                onPressed: _findZipPassword,
+                                icon: const Icon(Icons.key),
+                                label: const Text('Find ZIP Pass'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.all(12),
+                    children: [
+                      ...filtered.map((item) {
+                        final realIdx = _entries.indexOf(item);
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: ListTile(
+                            onTap: () => _addOrEdit(editIndex: realIdx),
+                            title: Text(item['site'] ?? ''),
+                            subtitle: Text(
+                              '${item['user'] ?? ''}\nPass: ${_obscureAll ? '••••••••' : (item['pass'] ?? '')}',
+                            ),
+                            isThreeLine: true,
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.copy),
+                                  onPressed: () {
+                                    Clipboard.setData(
+                                        ClipboardData(text: item['pass'] ?? ''));
+                                    AppUi.showSnack(context, 'Password copied!');
+                                  },
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline,
+                                      color: Colors.redAccent),
+                                  onPressed: () async {
+                                    final ok = await AppUi.confirmDialog(
+                                      context,
+                                      title: 'Delete Password?',
+                                      message:
+                                          'Move "${item['site']}" to Trash?',
+                                      confirmText: 'Delete',
+                                      isDestructive: true,
+                                    );
+                                    if (!ok || !mounted) return;
+                                    setState(() {
+                                      final removed = _entries.removeAt(realIdx);
+                                      _deletedEntries.insert(0, removed);
+                                    });
+                                    await _save();
+                                    if (!mounted) return;
+                                    AppUi.showSnack(
+                                      context,
+                                      'Password deleted',
+                                      actionLabel: 'Restore',
+                                      onAction: () async {
+                                        if (_deletedEntries.isNotEmpty) {
+                                          setState(() {
+                                            _entries.insert(
+                                                0, _deletedEntries.removeAt(0));
+                                          });
+                                          await _save();
+                                        }
+                                      },
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                      if (_deletedEntries.isNotEmpty)
+                        ExpansionTile(
+                          title: Text(
+                            'Recently Deleted (${_deletedEntries.length})',
+                            style: const TextStyle(
+                                fontSize: 13, color: Colors.white70),
+                          ),
+                          children: _deletedEntries
+                              .asMap()
+                              .entries
+                              .map(
+                                (e) => ListTile(
+                                  dense: true,
+                                  title: Text(e.value['site'] ?? ''),
+                                  trailing: TextButton(
+                                    onPressed: () async {
+                                      setState(() {
+                                        _entries.insert(0,
+                                            _deletedEntries.removeAt(e.key));
+                                      });
+                                      await _save();
+                                      if (mounted) {
+                                        AppUi.showSnack(
+                                            context, 'Password restored!');
+                                      }
+                                    },
+                                    child: const Text('Restore'),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                        ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }
