@@ -130,6 +130,7 @@ class MobileAssistantService extends ChangeNotifier {
   bool requireCommandConfirmation = true;
   PendingCommand? pendingCommand;
   final List<PendingCommand> commandHistory = [];
+  void Function(String toolKey)? onOpenTool;
 
   static const Map<String, String> voiceClips = {
     'Good Morning (Female)':
@@ -421,6 +422,13 @@ class MobileAssistantService extends ChangeNotifier {
           triggerVoiceAlarm('Voice Alarm');
         }
         break;
+      case 'open_tool':
+        final toolKey = cmd.payload['tool'] as String? ?? '';
+        if (toolKey.isNotEmpty) {
+          onOpenTool?.call(toolKey);
+          await speak('Opening $toolKey');
+        }
+        break;
     }
   }
 
@@ -509,6 +517,33 @@ class MobileAssistantService extends ChangeNotifier {
         actionType: 'alarm',
         summary: 'Trigger voice alarm',
       );
+    } else {
+      const toolRoutes = <String, List<String>>{
+        'calculator': ['calculator', 'calc', 'hisab'],
+        'calendar': ['calendar', 'gujarati', 'tithi', 'date'],
+        'contacts': ['contact', 'dialer', 'call', 'phone'],
+        'connectivity': ['wifi', 'internet', 'bluetooth'],
+        'photos': ['photo', 'camera', 'gallery', 'hidden', 'pic'],
+        'music': ['music', 'song', 'audio', 'player'],
+        'files': ['file', 'pdf', 'doc', 'ppt', 'zip', 'read'],
+        'cleaner': ['cleaner', 'security', 'storage', 'clean', 'cache'],
+        'clock': ['clock', 'timer', 'stopwatch'],
+        'translator': ['translate', 'translator', 'meaning'],
+        'vault': ['password', 'vault', 'lock'],
+        'sos': ['sos', 'alert', 'flash', 'torch'],
+      };
+      for (final entry in toolRoutes.entries) {
+        if (entry.value.any((kw) => cmd.contains(kw))) {
+          parsed = PendingCommand(
+            id: DateTime.now().millisecondsSinceEpoch.toString(),
+            rawText: spoken,
+            actionType: 'open_tool',
+            summary: 'Open ${entry.key} tool',
+            payload: {'tool': entry.key},
+          );
+          break;
+        }
+      }
     }
 
     if (parsed == null) {

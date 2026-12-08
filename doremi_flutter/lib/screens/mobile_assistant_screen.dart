@@ -1,9 +1,16 @@
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../services/mobile_assistant_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/common_ui.dart';
+import 'tools/calculator_screen.dart';
+import 'tools/calendar_screen.dart';
+import 'tools/contacts_dialer_screen.dart';
+import 'tools/file_doc_reader_screen.dart';
+import 'tools/media_camera_screen.dart';
+import 'tools/system_tools_screen.dart';
 import 'tools/tools_hub_screen.dart';
 
 class MobileAssistantScreen extends StatefulWidget {
@@ -22,8 +29,53 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
   @override
   void initState() {
     super.initState();
+    _service.onOpenTool = _openToolByKey;
     _service.initialize().then((_) => _initWidgetChannel());
     _service.addListener(_onUpdate);
+  }
+
+  void _openToolByKey(String key) {
+    if (!mounted) return;
+    final Widget? screen = switch (key) {
+      'calculator' => const CalculatorScreen(),
+      'calendar' => const GujaratiEnglishCalendarScreen(),
+      'contacts' => const ContactsDialerScreen(),
+      'connectivity' => const ConnectivityManagerScreen(),
+      'photos' => const MediaCameraScreen(initialTab: 0),
+      'music' => const MediaCameraScreen(initialTab: 1),
+      'files' => const FileDocReaderScreen(initialMode: 'all'),
+      'cleaner' => const SecurityCleanerScreen(),
+      'clock' => const ClockToolsScreen(),
+      'translator' => const OfflineTranslatorScreen(),
+      'vault' => const PasswordVaultScreen(),
+      'sos' => const QuickAlertScreen(),
+      _ => null,
+    };
+    if (screen != null) {
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+    }
+  }
+
+  Future<void> _grantAllPermissions() async {
+    final statuses = await [
+      Permission.microphone,
+      Permission.camera,
+      Permission.contacts,
+      Permission.photos,
+      Permission.audio,
+      Permission.bluetoothConnect,
+    ].request();
+    final granted = statuses.values.where((s) => s.isGranted).length;
+    if (!mounted) return;
+    AppUi.showSnack(
+      context,
+      'Granted $granted / ${statuses.length} permissions!',
+      actionLabel: 'All Files',
+      onAction: () {
+        const MethodChannel('com.doremi.doremi_flutter/device')
+            .invokeMethod('openSystemPanel', {'panel': 'all_files'});
+      },
+    );
   }
 
   Future<void> _initWidgetChannel() async {
@@ -722,6 +774,19 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.admin_panel_settings_outlined,
+                color: AppColors.gwenEmerald),
+            title: const Text('Grant All Phone Permissions'),
+            subtitle: const Text('Mic, Camera, Contacts, Media, Bluetooth & Files'),
+            trailing: FilledButton(
+              onPressed: _grantAllPermissions,
+              child: const Text('Grant'),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         Card(
           color: AppColors.surface,
           child: ListTile(

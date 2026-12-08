@@ -59,3 +59,4 @@ class AppUi {
     return result == true;
   }
 }
+

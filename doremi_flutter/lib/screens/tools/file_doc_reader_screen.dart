@@ -414,20 +414,58 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
       );
     }
 
-    return ListView.builder(
+    return ListView(
       padding: const EdgeInsets.all(16),
-      itemCount: _pagesText.length,
-      itemBuilder: (context, idx) => Card(
-        color: AppColors.surface,
-        margin: const EdgeInsets.only(bottom: 12),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: SelectableText(
-            _pagesText[idx],
-            style: const TextStyle(fontSize: 15, height: 1.5),
+      children: [
+        if (_fileType == 'text')
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.lock_open_outlined, size: 18),
+              label: const Text('Decode Encrypted / Base64 / Hex'),
+              onPressed: () {
+                if (_pagesText.isEmpty) return;
+                final raw = _pagesText.first.trim();
+                String? decoded;
+                try {
+                  decoded = utf8.decode(base64Decode(raw));
+                } catch (_) {
+                  try {
+                    final hexClean = raw.replaceAll(RegExp(r'\s+'), '');
+                    if (hexClean.length % 2 == 0) {
+                      final bytes = [
+                        for (int i = 0; i < hexClean.length; i += 2)
+                          int.parse(hexClean.substring(i, i + 2), radix: 16)
+                      ];
+                      decoded = utf8.decode(bytes);
+                    }
+                  } catch (_) {}
+                }
+                if (decoded != null && decoded.isNotEmpty) {
+                  setState(() => _pagesText = [decoded!]);
+                  AppUi.showSnack(context, 'Decoded successfully!');
+                } else {
+                  AppUi.showSnack(
+                      context, 'Content is not valid Base64 or Hex.',
+                      isError: true);
+                }
+              },
+            ),
+          ),
+        ..._pagesText.map(
+          (page) => Card(
+            color: AppColors.surface,
+            margin: const EdgeInsets.only(bottom: 12),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: SelectableText(
+                page,
+                style: const TextStyle(fontSize: 15, height: 1.5),
+              ),
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 }
