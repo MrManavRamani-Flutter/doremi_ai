@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../services/mobile_assistant_service.dart';
 import '../../theme/app_colors.dart';
+import 'accounts_vault_screen.dart';
 import 'calculator_screen.dart';
 import 'calendar_screen.dart';
 import 'contacts_dialer_screen.dart';
@@ -100,11 +101,11 @@ class ToolsHubScreen extends StatelessWidget {
         onTap: () => _push(context, const OfflineTranslatorScreen()),
       ),
       _ToolEntry(
-        title: 'Password Vault',
-        subtitle: 'Save & read password files',
-        icon: Icons.lock_outline,
+        title: 'Accounts & Passwords',
+        subtitle: 'Find saved apps, users & PINs',
+        icon: Icons.manage_accounts_outlined,
         color: Colors.pinkAccent,
-        onTap: () => _push(context, const PasswordVaultScreen()),
+        onTap: () => _push(context, const AccountsVaultScreen()),
       ),
     ];
 

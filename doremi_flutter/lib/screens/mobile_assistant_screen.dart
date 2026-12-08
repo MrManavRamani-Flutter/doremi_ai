@@ -5,6 +5,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../services/mobile_assistant_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/common_ui.dart';
+import 'tools/accounts_vault_screen.dart';
 import 'tools/calculator_screen.dart';
 import 'tools/calendar_screen.dart';
 import 'tools/contacts_dialer_screen.dart';
@@ -24,7 +25,7 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
   static const _widgetChannel =
       MethodChannel('com.doremi.doremi_flutter/widget');
   final MobileAssistantService _service = MobileAssistantService();
-  int _tabIndex = 0;
+  int _tabIndex = 3;
 
   @override
   void initState() {
@@ -47,7 +48,7 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
       'cleaner' => const SecurityCleanerScreen(),
       'clock' => const ClockToolsScreen(),
       'translator' => const OfflineTranslatorScreen(),
-      'vault' => const PasswordVaultScreen(),
+      'vault' => const AccountsVaultScreen(),
       'sos' => const QuickAlertScreen(),
       _ => null,
     };
@@ -257,11 +258,38 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
       backgroundColor: AppColors.background,
       appBar: AppBar(
         backgroundColor: AppColors.surface,
-        title: const Text(
-          'Doremi Assistant',
-          style: TextStyle(fontWeight: FontWeight.w600),
+        title: Row(
+          children: [
+            const Text(
+              'Doremi OS',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppColors.gwenEmerald.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                '${_service.batteryLevel}%',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.gwenEmerald,
+                ),
+              ),
+            ),
+          ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Accounts & Passwords',
+            icon: const Icon(Icons.key_outlined, color: AppColors.gwenCyan),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AccountsVaultScreen()),
+            ),
+          ),
           IconButton(
             tooltip: _service.isListening ? 'Stop Listening' : 'Speak to Doremi',
             icon: Icon(
@@ -877,7 +905,7 @@ class _MobileAssistantScreenState extends State<MobileAssistantScreen> {
         const SizedBox(height: 16),
         const Center(
           child: Text(
-            'Doremi Assistant v1.6.0+11',
+            'Doremi OS v4.0.0+17',
             style: TextStyle(color: Colors.white54, fontSize: 12),
           ),
         ),
