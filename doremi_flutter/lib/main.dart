@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'screens/omni_os_shell.dart';
+import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_manager.dart';
 
@@ -38,7 +38,7 @@ class _OmniOsAppState extends State<OmniOsApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'RoyalPixel 36',
+      title: _themeMgr.appName,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.buildTheme(
         _themeMgr.current,
@@ -55,7 +55,7 @@ class _OmniOsAppState extends State<OmniOsApp> {
           child: child ?? const SizedBox.shrink(),
         );
       },
-      home: const OmniOsShell(),
+      home: const FuturisticSplashScreen(),
     );
   }
 }

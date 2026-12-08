@@ -57,20 +57,48 @@ class ThemeManager extends ChangeNotifier {
     'sans-serif-condensed',
   ];
 
+  static const List<Map<String, String>> launcherPresets = [
+    {'alias': '.AliasRoyalPixel', 'label': 'RoyalPixel 36', 'desc': 'Gold Crown & Pixels'},
+    {'alias': '.AliasRoyalRoy', 'label': 'Royal Roy 36', 'desc': 'Cyber Pink Ring'},
+    {'alias': '.AliasDreamPixel', 'label': 'Dream Pixel', 'desc': 'Emerald Matrix Prism'},
+    {'alias': '.AliasRoyalDream', 'label': 'RoyalDream OS', 'desc': 'Crimson Gold Star'},
+    {'alias': '.AliasRoyPro', 'label': 'RoyPixel Pro', 'desc': 'Cobalt Shield'},
+  ];
+
   int _themeIndex = 0;
   double _fontScale = 1.0;
   String _fontFamily = 'System';
+  String _appName = 'RoyalPixel 36';
+  String _launcherAlias = '.AliasRoyalPixel';
 
   int get themeIndex => _themeIndex;
   AppThemePreset get current => presets[_themeIndex.clamp(0, presets.length - 1)];
   double get fontScale => _fontScale;
   String get fontFamily => _fontFamily;
+  String get appName => _appName;
+  String get launcherAlias => _launcherAlias;
 
   Future<void> initialize() async {
     final prefs = await SharedPreferences.getInstance();
     _themeIndex = (prefs.getInt('theme_index') ?? 0).clamp(0, presets.length - 1);
     _fontScale = (prefs.getDouble('font_scale') ?? 1.0).clamp(0.85, 1.30);
     _fontFamily = prefs.getString('font_family') ?? 'System';
+    _appName = prefs.getString('custom_app_name') ?? 'RoyalPixel 36';
+    _launcherAlias = prefs.getString('launcher_alias') ?? '.AliasRoyalPixel';
+    notifyListeners();
+  }
+
+  Future<void> setAppName(String name) async {
+    _appName = name.trim().isEmpty ? 'RoyalPixel 36' : name.trim();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('custom_app_name', _appName);
+    notifyListeners();
+  }
+
+  Future<void> setLauncherAlias(String alias) async {
+    _launcherAlias = alias;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('launcher_alias', _launcherAlias);
     notifyListeners();
   }
 
@@ -95,3 +123,4 @@ class ThemeManager extends ChangeNotifier {
     notifyListeners();
   }
 }
+

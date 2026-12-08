@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../theme/theme_manager.dart';
+import '../../widgets/common_ui.dart';
 
 class ThemeStudioScreen extends StatefulWidget {
   const ThemeStudioScreen({super.key});
@@ -9,16 +11,22 @@ class ThemeStudioScreen extends StatefulWidget {
 }
 
 class _ThemeStudioScreenState extends State<ThemeStudioScreen> {
+  static const _deviceChannel =
+      MethodChannel('com.doremi.doremi_flutter/device');
+
   final ThemeManager _mgr = ThemeManager();
+  late final TextEditingController _nameCtrl;
 
   @override
   void initState() {
     super.initState();
+    _nameCtrl = TextEditingController(text: _mgr.appName);
     _mgr.addListener(_refresh);
   }
 
   @override
   void dispose() {
+    _nameCtrl.dispose();
     _mgr.removeListener(_refresh);
     super.dispose();
   }
@@ -27,13 +35,89 @@ class _ThemeStudioScreenState extends State<ThemeStudioScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _applyLauncherPreset(Map<String, String> preset) async {
+    final alias = preset['alias']!;
+    final label = preset['label']!;
+    final ok = await _deviceChannel.invokeMethod<bool>(
+          'setLauncherPreset',
+          {'alias': alias},
+        ) ??
+        false;
+    await _mgr.setLauncherAlias(alias);
+    await _mgr.setAppName(label);
+    _nameCtrl.text = label;
+    if (mounted) {
+      AppUi.showSnack(
+        context,
+        ok
+            ? 'Icon & Name changed to "$label"! Home Screen updates in a few seconds.'
+            : 'Applied in-app branding.',
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Theme & Font Studio (20 Themes)')),
+      appBar: AppBar(title: const Text('Brand, Icon & Theme Studio')),
       body: ListView(
         padding: const EdgeInsets.all(14),
         children: [
+          const Text('App Name & Phone Launcher Icon',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _nameCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Custom In-App Title',
+                            hintText: 'e.g. Royal Roy 36',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: () {
+                          _mgr.setAppName(_nameCtrl.text);
+                          AppUi.showSnack(context, 'App Title Updated!');
+                        },
+                        child: const Text('Apply'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Change Phone Drawer Icon & Label:',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: ThemeManager.launcherPresets.map((p) {
+                      final active = _mgr.launcherAlias == p['alias'];
+                      return ChoiceChip(
+                        avatar: Icon(
+                          active ? Icons.check_circle : Icons.apps,
+                          size: 16,
+                        ),
+                        label: Text('${p['label']} (${p['desc']})'),
+                        selected: active,
+                        onSelected: (_) => _applyLauncherPreset(p),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),

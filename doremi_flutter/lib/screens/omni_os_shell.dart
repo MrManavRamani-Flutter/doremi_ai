@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/mobile_assistant_service.dart';
 import '../theme/app_colors.dart';
+import '../theme/theme_manager.dart';
 import '../widgets/common_ui.dart';
 import 'tools/accounts_vault_screen.dart';
 import 'tools/app_activity_log_screen.dart';
@@ -29,6 +30,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
       MethodChannel('com.doremi.doremi_flutter/device');
 
   final MobileAssistantService _service = MobileAssistantService();
+  final ThemeManager _themeMgr = ThemeManager();
   int _tabIndex = 0;
 
   Map<String, bool> _permStatus = {};
@@ -40,12 +42,14 @@ class _OmniOsShellState extends State<OmniOsShell> {
     _service.onOpenTool = _openToolByKey;
     _service.initialize().then((_) => _initWidgetChannel());
     _service.addListener(_onUpdate);
+    _themeMgr.addListener(_onUpdate);
     _checkPermissions();
   }
 
   @override
   void dispose() {
     _service.removeListener(_onUpdate);
+    _themeMgr.removeListener(_onUpdate);
     super.dispose();
   }
 
@@ -178,7 +182,12 @@ class _OmniOsShellState extends State<OmniOsShell> {
       appBar: AppBar(
         title: Row(
           children: [
-            const Text('RoyalPixel 36', style: TextStyle(fontWeight: FontWeight.bold)),
+            Flexible(
+              child: Text(_themeMgr.appName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
             const SizedBox(width: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -383,7 +392,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('RoyalPixel 36 Control',
+                        Text('${_themeMgr.appName} Control',
                             style: TextStyle(
                                 fontWeight: FontWeight.bold, fontSize: 16)),
                         Text(
@@ -902,9 +911,9 @@ class _OmniOsShellState extends State<OmniOsShell> {
           ),
         ),
         const SizedBox(height: 14),
-        const Center(
-          child: Text('RoyalPixel 36 v2.0.0 (Build 28)',
-              style: TextStyle(color: Colors.white54, fontSize: 12)),
+        Center(
+          child: Text('${_themeMgr.appName} v2.1.0 (Build 29)',
+              style: const TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],
     );

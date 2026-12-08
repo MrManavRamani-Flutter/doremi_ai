@@ -662,6 +662,31 @@ class MainActivity : FlutterActivity() {
                             result.success(false)
                         }
                     }
+                    "setLauncherPreset" -> {
+                        val activeAlias = call.argument<String>("alias") ?: ".AliasRoyalPixel"
+                        val aliases = listOf(
+                            ".AliasRoyalPixel",
+                            ".AliasRoyalRoy",
+                            ".AliasDreamPixel",
+                            ".AliasRoyalDream",
+                            ".AliasRoyPro"
+                        )
+                        try {
+                            val pm = packageManager
+                            for (a in aliases) {
+                                val cn = ComponentName(packageName, "$packageName$a")
+                                val state = if (a == activeAlias) {
+                                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                                } else {
+                                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                                }
+                                pm.setComponentEnabledSetting(cn, state, PackageManager.DONT_KILL_APP)
+                            }
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
                     "getDeepHardwareDiagnostics" -> {
                         try {
                             val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
