@@ -1,0 +1,720 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
+import '../services/mobile_assistant_service.dart';
+import '../theme/app_colors.dart';
+import '../widgets/common_ui.dart';
+import 'tools/accounts_vault_screen.dart';
+import 'tools/calculator_screen.dart';
+import 'tools/calendar_screen.dart';
+import 'tools/contacts_dialer_screen.dart';
+import 'tools/file_doc_reader_screen.dart';
+import 'tools/media_camera_screen.dart';
+import 'tools/system_tools_screen.dart';
+
+class OmniOsShell extends StatefulWidget {
+  const OmniOsShell({super.key});
+
+  @override
+  State<OmniOsShell> createState() => _OmniOsShellState();
+}
+
+class _OmniOsShellState extends State<OmniOsShell> {
+  static const _widgetChannel =
+      MethodChannel('com.doremi.doremi_flutter/widget');
+  static const _deviceChannel =
+      MethodChannel('com.doremi.doremi_flutter/device');
+
+  final MobileAssistantService _service = MobileAssistantService();
+  int _tabIndex = 0;
+
+  Map<String, bool> _permStatus = {};
+  bool _hasAllFiles = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _service.onOpenTool = _openToolByKey;
+    _service.initialize().then((_) => _initWidgetChannel());
+    _service.addListener(_onUpdate);
+    _checkPermissions();
+  }
+
+  @override
+  void dispose() {
+    _service.removeListener(_onUpdate);
+    super.dispose();
+  }
+
+  void _onUpdate() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _checkPermissions() async {
+    final map = <String, bool>{
+      'Photos': await Permission.photos.isGranted,
+      'Videos': await Permission.videos.isGranted,
+      'Audio': await Permission.audio.isGranted,
+      'Mic': await Permission.microphone.isGranted,
+      'Camera': await Permission.camera.isGranted,
+      'Contacts': await Permission.contacts.isGranted,
+    };
+    bool allFiles = false;
+    try {
+      allFiles =
+          await _deviceChannel.invokeMethod<bool>('hasAllFilesPermission') ??
+              false;
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _permStatus = map;
+        _hasAllFiles = allFiles;
+      });
+    }
+  }
+
+  Future<void> _grantAllPermissions() async {
+    await [
+      Permission.photos,
+      Permission.videos,
+      Permission.audio,
+      Permission.microphone,
+      Permission.camera,
+      Permission.contacts,
+      Permission.bluetoothConnect,
+    ].request();
+    await _checkPermissions();
+    if (!_hasAllFiles && mounted) {
+      final open = await AppUi.confirmDialog(
+        context,
+        title: 'Enable All Files Access',
+        message:
+            'To scan hidden folders, ZIPs, PDFs, and password files, turn ON "Allow access to manage all files" on the next screen.',
+        confirmText: 'Open Settings',
+      );
+      if (open) {
+        await _deviceChannel.invokeMethod('openSystemPanel', {'panel': 'all_files'});
+        Future.delayed(const Duration(seconds: 2), _checkPermissions);
+      }
+    }
+  }
+
+  Future<void> _initWidgetChannel() async {
+    _widgetChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onWidgetAction' && call.arguments is String) {
+        _handleWidgetAction(call.arguments as String);
+      }
+    });
+    try {
+      final initial =
+          await _widgetChannel.invokeMethod<String>('getInitialAction');
+      if (initial != null) _handleWidgetAction(initial);
+    } catch (_) {}
+  }
+
+  void _handleWidgetAction(String action) {
+    if (action == 'speak') {
+      _service.toggleListening();
+    } else if (action == 'battery') {
+      setState(() => _tabIndex = 3);
+      _service.announceBatteryNow();
+    } else if (action == 'check') {
+      setState(() => _tabIndex = 0);
+      _service.runDiagnostics();
+    }
+  }
+
+  void _openToolByKey(String key) {
+    if (!mounted) return;
+    final Widget? screen = switch (key) {
+      'calculator' => const CalculatorScreen(),
+      'calendar' => const GujaratiEnglishCalendarScreen(),
+      'contacts' => const ContactsDialerScreen(),
+      'connectivity' => const ConnectivityManagerScreen(),
+      'photos' => const MediaCameraScreen(initialTab: 0),
+      'music' => const MediaCameraScreen(initialTab: 1),
+      'videos' => const MediaCameraScreen(initialTab: 2),
+      'files' => const FileDocReaderScreen(initialMode: 'all'),
+      'cleaner' => const SecurityCleanerScreen(),
+      'clock' => const ClockToolsScreen(),
+      'translator' => const OfflineTranslatorScreen(),
+      'vault' => const AccountsVaultScreen(),
+      'sos' => const QuickAlertScreen(),
+      _ => null,
+    };
+    if (screen != null) {
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+    }
+  }
+
+  void _push(Widget screen) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final missingCount =
+        _permStatus.values.where((v) => !v).length + (_hasAllFiles ? 0 : 1);
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        title: Row(
+          children: [
+            const Text('OmniOS', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppColors.gwenEmerald.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                '${_service.batteryLevel}%',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.gwenEmerald,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Accounts & Passwords',
+            icon: const Icon(Icons.key_outlined, color: AppColors.gwenCyan),
+            onPressed: () => _push(const AccountsVaultScreen()),
+          ),
+          IconButton(
+            tooltip: _service.isListening ? 'Stop Listening' : 'Voice Command',
+            icon: Icon(
+              _service.isListening ? Icons.mic : Icons.mic_none,
+              color: _service.isListening ? AppColors.gwenPink : Colors.white,
+            ),
+            onPressed: _service.toggleListening,
+          ),
+          if (_service.isSpeaking || _service.isAlarmRinging)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+                onPressed: _service.stopVoice,
+                child: const Text('STOP'),
+              ),
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (missingCount > 0)
+            Material(
+              color: Colors.amber.withValues(alpha: 0.14),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Row(
+                  children: [
+                    const Icon(Icons.warning_amber_rounded,
+                        color: Colors.amber, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '$missingCount permissions needed for full phone scanning',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _grantAllPermissions,
+                      child: const Text('Grant Now'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (_service.pendingCommand != null)
+            Container(
+              color: AppColors.surface,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  const Icon(Icons.help_outline, color: AppColors.gwenCyan),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Confirm: ${_service.pendingCommand!.summary}',
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _service.rejectPendingCommand,
+                    style:
+                        TextButton.styleFrom(foregroundColor: Colors.redAccent),
+                    child: const Text('Reject'),
+                  ),
+                  FilledButton(
+                    onPressed: _service.confirmPendingCommand,
+                    child: const Text('Confirm'),
+                  ),
+                ],
+              ),
+            ),
+          if (_service.isAlarmRinging)
+            Container(
+              width: double.infinity,
+              color: Colors.redAccent,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  const Icon(Icons.alarm_on, color: Colors.white),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'ALARM: ${_service.activeAlarmLabel ?? "Wake up!"}',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  ElevatedButton(
+                    onPressed: _service.stopVoice,
+                    child: const Text('STOP'),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: _tabIndex,
+              children: [
+                _buildHomeDashboard(),
+                _buildMediaFilesHub(),
+                _buildScheduleTab(),
+                _buildSystemTab(),
+              ],
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (i) => setState(() => _tabIndex = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.dashboard), label: 'Home'),
+          NavigationDestination(icon: Icon(Icons.folder_copy), label: 'Files & Media'),
+          NavigationDestination(icon: Icon(Icons.event_note), label: 'Schedule'),
+          NavigationDestination(icon: Icon(Icons.tune), label: 'System'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHomeDashboard() {
+    final tiles = [
+      ('Wi-Fi & BT', Icons.wifi, AppColors.gwenCyan, const ConnectivityManagerScreen()),
+      ('Contacts & Dialer', Icons.call, AppColors.gwenEmerald, const ContactsDialerScreen()),
+      ('Calculator', Icons.calculate, AppColors.gwenEmerald, const CalculatorScreen()),
+      ('Gujarati Calendar', Icons.calendar_month, AppColors.gwenPink, const GujaratiEnglishCalendarScreen()),
+      ('Clock & Timer', Icons.timer, AppColors.gwenCyan, const ClockToolsScreen()),
+      ('Translator', Icons.translate, Colors.lightBlueAccent, const OfflineTranslatorScreen()),
+      ('Cleaner & Sec', Icons.cleaning_services, Colors.tealAccent, const SecurityCleanerScreen()),
+      ('Quick Alert SOS', Icons.warning_amber, Colors.orangeAccent, const QuickAlertScreen()),
+    ];
+
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                const Icon(Icons.health_and_safety,
+                    color: AppColors.gwenEmerald, size: 32),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Phone Hardware & Health',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      Text(
+                        _service.diagnostics.isEmpty
+                            ? 'Battery ${_service.batteryLevel}% (${_service.batteryState.name})'
+                            : '${_service.diagnostics.where((d) => d.passed).length}/${_service.diagnostics.length} checks passed',
+                        style: const TextStyle(
+                            fontSize: 12, color: Colors.white70),
+                      ),
+                    ],
+                  ),
+                ),
+                FilledButton(
+                  onPressed: _service.isRunningDiagnostics
+                      ? null
+                      : _service.runDiagnostics,
+                  child: Text(_service.isRunningDiagnostics ? '...' : 'Scan'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_service.diagnostics.isNotEmpty)
+          ..._service.diagnostics.map(
+            (d) => ListTile(
+              dense: true,
+              leading: Icon(
+                d.passed ? Icons.check_circle : Icons.error,
+                size: 18,
+                color: d.passed ? AppColors.gwenEmerald : Colors.redAccent,
+              ),
+              title: Text(d.name, style: const TextStyle(fontSize: 13)),
+              subtitle: Text(d.detail, style: const TextStyle(fontSize: 11)),
+            ),
+          ),
+        const SizedBox(height: 12),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: tiles.length,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: 1.7,
+          ),
+          itemBuilder: (context, idx) {
+            final (title, icon, color, screen) = tiles[idx];
+            return InkWell(
+              onTap: () => _push(screen),
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: color.withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(icon, color: color, size: 26),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(title,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 13)),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMediaFilesHub() {
+    final items = [
+      ('Photos & Hidden Scanner', 'Scan camera, gallery & hidden folders', Icons.photo_library, AppColors.gwenPink, const MediaCameraScreen(initialTab: 0)),
+      ('Audio & Music Player', 'Scan & play all MP3, WAV, M4A files', Icons.library_music, Colors.purpleAccent, const MediaCameraScreen(initialTab: 1)),
+      ('Video Player', 'Scan & play all MP4, MKV, MOV videos', Icons.video_library, Colors.deepOrangeAccent, const MediaCameraScreen(initialTab: 2)),
+      ('Documents, PDF, DOCX, PPTX & ZIP', 'Read, extract & decode files', Icons.picture_as_pdf, AppColors.gwenCyan, const FileDocReaderScreen()),
+      ('Saved Accounts & Password Files', 'App usernames, passwords & Q&A vault', Icons.key, AppColors.gwenEmerald, const AccountsVaultScreen()),
+    ];
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(14),
+      itemCount: items.length,
+      itemBuilder: (context, idx) {
+        final (title, sub, icon, color, screen) = items[idx];
+        return Card(
+          margin: const EdgeInsets.only(bottom: 10),
+          child: ListTile(
+            leading: CircleAvatar(
+              backgroundColor: color.withValues(alpha: 0.18),
+              child: Icon(icon, color: color),
+            ),
+            title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: Text(sub, style: const TextStyle(fontSize: 12)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _push(screen),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildScheduleTab() {
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: _showAddAlarmDialog,
+                icon: const Icon(Icons.add_alarm),
+                label: const Text('Add Alarm'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: _showAddNoteDialog,
+                icon: const Icon(Icons.note_add),
+                label: const Text('Add Note'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Text('Alarms (${_service.alarms.length})',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+        const SizedBox(height: 6),
+        if (_service.alarms.isEmpty)
+          const Text('No alarms set.', style: TextStyle(color: Colors.white54))
+        else
+          ..._service.alarms.map((a) => Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  title: Text(a.formattedTime,
+                      style: const TextStyle(
+                          fontSize: 22, fontWeight: FontWeight.bold)),
+                  subtitle: Text(a.label),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Switch(
+                          value: a.enabled,
+                          onChanged: (_) => _service.toggleAlarm(a.id)),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline,
+                            color: Colors.redAccent),
+                        onPressed: () async {
+                          final ok = await AppUi.confirmDialog(
+                            context,
+                            title: 'Delete Alarm?',
+                            message: 'Delete ${a.formattedTime}?',
+                            confirmText: 'Delete',
+                            isDestructive: true,
+                          );
+                          if (!ok || !mounted) return;
+                          await _service.deleteAlarm(a.id);
+                          if (!mounted) return;
+                          AppUi.showSnack(context, 'Alarm deleted',
+                              actionLabel: 'Restore',
+                              onAction: () => _service.restoreAlarm(a.id));
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              )),
+        const SizedBox(height: 16),
+        Text('Notes & Reminders (${_service.notes.length})',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+        const SizedBox(height: 6),
+        if (_service.notes.isEmpty)
+          const Text('No notes saved.', style: TextStyle(color: Colors.white54))
+        else
+          ..._service.notes.map((n) => Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  leading: Checkbox(
+                    value: n.isDone,
+                    onChanged: (_) => _service.toggleNoteDone(n.id),
+                  ),
+                  title: Text(n.text,
+                      style: TextStyle(
+                          decoration:
+                              n.isDone ? TextDecoration.lineThrough : null)),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline,
+                        color: Colors.redAccent),
+                    onPressed: () async {
+                      final ok = await AppUi.confirmDialog(
+                        context,
+                        title: 'Delete Note?',
+                        message: 'Move note to Trash?',
+                        confirmText: 'Delete',
+                        isDestructive: true,
+                      );
+                      if (!ok || !mounted) return;
+                      await _service.deleteNote(n.id);
+                      if (!mounted) return;
+                      AppUi.showSnack(context, 'Note deleted',
+                          actionLabel: 'Restore',
+                          onAction: () => _service.restoreNote(n.id));
+                    },
+                  ),
+                ),
+              )),
+      ],
+    );
+  }
+
+  Widget _buildSystemTab() {
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text('Permissions Audit',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 15)),
+                    ),
+                    FilledButton(
+                      onPressed: _grantAllPermissions,
+                      child: const Text('Grant All'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ..._permStatus.entries.map((e) => Chip(
+                          avatar: Icon(
+                            e.value ? Icons.check_circle : Icons.cancel,
+                            size: 16,
+                            color: e.value
+                                ? AppColors.gwenEmerald
+                                : Colors.redAccent,
+                          ),
+                          label: Text(e.key, style: const TextStyle(fontSize: 12)),
+                        )),
+                    Chip(
+                      avatar: Icon(
+                        _hasAllFiles ? Icons.check_circle : Icons.cancel,
+                        size: 16,
+                        color: _hasAllFiles
+                            ? AppColors.gwenEmerald
+                            : Colors.redAccent,
+                      ),
+                      label: const Text('All Files',
+                          style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.widgets_outlined, color: AppColors.gwenPink),
+            title: const Text('Pin OmniOS Home Widget'),
+            trailing: FilledButton(
+              onPressed: () async {
+                final ok =
+                    await _widgetChannel.invokeMethod<bool>('pinWidget') ??
+                        false;
+                if (mounted) {
+                  AppUi.showSnack(
+                      context,
+                      ok
+                          ? 'Confirm widget on Home Screen!'
+                          : 'Long press Home Screen -> Widgets -> OmniOS.');
+                }
+              },
+              child: const Text('Pin'),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Column(
+            children: [
+              SwitchListTile(
+                title: const Text('Require Command Confirmation'),
+                value: _service.requireCommandConfirmation,
+                onChanged: _service.setRequireConfirmation,
+              ),
+              const Divider(height: 1),
+              SwitchListTile(
+                title: const Text('Mute Voice Output'),
+                value: _service.isMuted,
+                onChanged: (_) => _service.toggleMute(),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                title: Text(
+                    'Battery Status: ${_service.batteryLevel}% (${_service.batteryState.name})'),
+                trailing: TextButton(
+                  onPressed: _service.announceBatteryNow,
+                  child: const Text('Announce'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Center(
+          child: Text('OmniOS v5.0.0+19',
+              style: TextStyle(color: Colors.white54, fontSize: 12)),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showAddAlarmDialog() async {
+    final picked =
+        await showTimePicker(context: context, initialTime: TimeOfDay.now());
+    if (picked == null || !mounted) return;
+    final ctrl = TextEditingController(text: 'Alarm');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('New Alarm'),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(labelText: 'Label'),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await _service.addAlarm(picked.hour, picked.minute, ctrl.text.trim());
+    }
+  }
+
+  Future<void> _showAddNoteDialog() async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('New Note'),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 3,
+          decoration: const InputDecoration(hintText: 'Write note...'),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok == true && ctrl.text.trim().isNotEmpty) {
+      await _service.addNote(ctrl.text.trim());
+    }
+  }
+}

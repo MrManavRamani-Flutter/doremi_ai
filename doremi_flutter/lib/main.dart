@@ -1,22 +1,22 @@
 import 'package:flutter/material.dart';
-import 'screens/mobile_assistant_screen.dart';
+import 'screens/omni_os_shell.dart';
 import 'theme/app_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const DoremiOsApp());
+  runApp(const OmniOsApp());
 }
 
-class DoremiOsApp extends StatelessWidget {
-  const DoremiOsApp({super.key});
+class OmniOsApp extends StatelessWidget {
+  const OmniOsApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Doremi OS',
+      title: 'OmniOS',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme(),
-      home: const MobileAssistantScreen(),
+      home: const OmniOsShell(),
     );
   }
 }

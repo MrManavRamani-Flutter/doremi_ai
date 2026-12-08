@@ -316,9 +316,44 @@ class MainActivity : FlutterActivity() {
                         Thread {
                             val filesList = mutableListOf<Map<String, Any>>()
                             val seen = HashSet<String>()
+                            // 1. Scan directory tree (works for all folders when MANAGE_EXTERNAL_STORAGE is granted)
                             try {
                                 val root = Environment.getExternalStorageDirectory()
                                 scanDirForExt(root, extSet, filesList, seen, maxItems = 500, maxDepth = 5, markHiddenFolders = false)
+                            } catch (_: Exception) {}
+                            // 2. Also query MediaStore.Files for indexed documents/archives
+                            try {
+                                val uri = MediaStore.Files.getContentUri("external")
+                                val projection = arrayOf(
+                                    MediaStore.Files.FileColumns.DATA,
+                                    MediaStore.Files.FileColumns.DISPLAY_NAME,
+                                    MediaStore.Files.FileColumns.SIZE
+                                )
+                                contentResolver.query(
+                                    uri,
+                                    projection,
+                                    null,
+                                    null,
+                                    "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
+                                )?.use { cursor ->
+                                    val pathCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)
+                                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
+                                    while (cursor.moveToNext() && filesList.size < 600) {
+                                        val p = cursor.getString(pathCol) ?: continue
+                                        val ext = File(p).extension.lowercase()
+                                        if (extSet.contains(ext) && seen.add(p) && File(p).exists()) {
+                                            filesList.add(
+                                                mapOf(
+                                                    "path" to p,
+                                                    "name" to (cursor.getString(nameCol) ?: File(p).name),
+                                                    "size" to cursor.getLong(sizeCol),
+                                                    "hidden" to p.contains("/.")
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
                             } catch (_: Exception) {}
                             runOnUiThread { result.success(filesList) }
                         }.start()
