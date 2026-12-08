@@ -20,7 +20,7 @@
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
     <uses-permission android:name="android.permission.FLASHLIGHT"/>
     <application
-        android:label="NovaOS"
+        android:label="RoyalPixel 36"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

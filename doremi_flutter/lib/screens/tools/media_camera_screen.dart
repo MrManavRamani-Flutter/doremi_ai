@@ -729,6 +729,7 @@ class _VideoPlayerPageState extends State<_VideoPlayerPage> {
   VideoPlayerController? _controller;
   late int _currentIndex;
   bool _ready = false;
+  String? _videoError;
   bool _locked = false;
   bool _landscape = false;
   double _speed = 1.0;
@@ -749,17 +750,41 @@ class _VideoPlayerPageState extends State<_VideoPlayerPage> {
   Future<void> _loadVideo(int idx) async {
     final old = _controller;
     _controller = null;
-    if (mounted) setState(() => _ready = false);
+    if (mounted) {
+      setState(() {
+        _ready = false;
+        _videoError = null;
+      });
+    }
     await old?.dispose();
 
     final path = widget.videos[idx]['path']!;
-    final ctrl = VideoPlayerController.file(File(path));
-    _controller = ctrl;
-    await ctrl.initialize();
-    ctrl.addListener(_onTick);
-    await ctrl.setPlaybackSpeed(_speed);
-    await ctrl.play();
-    if (mounted) setState(() => _ready = true);
+    try {
+      final ctrl = VideoPlayerController.file(
+        File(path),
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      );
+      _controller = ctrl;
+      await ctrl.initialize();
+      if (ctrl.value.hasError) {
+        if (mounted) {
+          setState(() => _videoError = ctrl.value.errorDescription ?? 'Codec error');
+        }
+        return;
+      }
+      ctrl.addListener(_onTick);
+      await ctrl.setPlaybackSpeed(_speed);
+      await ctrl.play();
+      if (mounted) setState(() => _ready = true);
+    } catch (e) {
+      if (mounted) setState(() => _videoError = e.toString());
+    }
+  }
+
+  Future<void> _openExternally() async {
+    final path = widget.videos[_currentIndex]['path']!;
+    await const MethodChannel('com.doremi.doremi_flutter/device')
+        .invokeMethod('openWithSystemApp', {'path': path, 'mime': 'video/*'});
   }
 
   void _onTick() {
@@ -898,12 +923,44 @@ class _VideoPlayerPageState extends State<_VideoPlayerPage> {
                   icon: const Icon(Icons.screen_rotation),
                   onPressed: _toggleOrientation,
                 ),
+                IconButton(
+                  tooltip: 'Open in External Player',
+                  icon: const Icon(Icons.open_in_new),
+                  onPressed: _openExternally,
+                ),
               ],
             ),
       body: Stack(
         alignment: Alignment.center,
         children: [
-          if (_ready && ctrl != null)
+          if (_videoError != null)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.error_outline, color: Colors.amber, size: 48),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Video format/resolution needs external decoder (e.g., VLC / MX Player):',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white70),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(_videoError!,
+                      maxLines: 3,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 11, color: Colors.white54)),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: _openExternally,
+                    icon: const Icon(Icons.open_in_new),
+                    label: const Text('Open in Phone Player'),
+                  ),
+                ],
+              ),
+            )
+          else if (_ready && ctrl != null)
             InteractiveViewer(
               minScale: 0.5,
               maxScale: 4.0,

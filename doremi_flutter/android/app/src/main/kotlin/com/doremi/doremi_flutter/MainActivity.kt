@@ -32,6 +32,7 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.StatFs
+import android.os.StrictMode
 import android.os.Vibrator
 import android.provider.CalendarContract
 import android.provider.CallLog
@@ -640,6 +641,26 @@ class MainActivity : FlutterActivity() {
                             } catch (_: Exception) {}
                             runOnUiThread { result.success(list) }
                         }.start()
+                    }
+                    "openWithSystemApp" -> {
+                        val path = call.argument<String>("path")
+                        val mime = call.argument<String>("mime") ?: "*/*"
+                        if (path == null) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val builder = StrictMode.VmPolicy.Builder()
+                            StrictMode.setVmPolicy(builder.build())
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.fromFile(File(path)), mime)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(Intent.createChooser(intent, "Open with"))
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
                     }
                     "getDeepHardwareDiagnostics" -> {
                         try {

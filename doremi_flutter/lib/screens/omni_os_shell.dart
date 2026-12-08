@@ -165,7 +165,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
       appBar: AppBar(
         title: Row(
           children: [
-            const Text('NovaOS', style: TextStyle(fontWeight: FontWeight.bold)),
+            const Text('RoyalPixel 36', style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(width: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -365,7 +365,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('NovaOS System Control',
+                        const Text('RoyalPixel 36 Control',
                             style: TextStyle(
                                 fontWeight: FontWeight.bold, fontSize: 16)),
                         Text(
@@ -854,7 +854,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
         ),
         const SizedBox(height: 14),
         const Center(
-          child: Text('NovaOS v1.0.0 (Build 25)',
+          child: Text('RoyalPixel 36 v1.0.0 (Build 26)',
               style: TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],

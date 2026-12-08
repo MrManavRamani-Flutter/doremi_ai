@@ -266,7 +266,22 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(20),
-                    child: Text(_error!, textAlign: TextAlign.center),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_error!, textAlign: TextAlign.center),
+                        const SizedBox(height: 14),
+                        if (_filePath != null)
+                          FilledButton.icon(
+                            onPressed: () => _deviceChannel.invokeMethod(
+                              'openWithSystemApp',
+                              {'path': _filePath, 'mime': '*/*'},
+                            ),
+                            icon: const Icon(Icons.open_in_new),
+                            label: const Text('Open with Phone App'),
+                          ),
+                      ],
+                    ),
                   ),
                 )
               : _filePath == null

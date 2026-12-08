@@ -13,7 +13,7 @@ class OmniOsApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'NovaOS',
+      title: 'RoyalPixel 36',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme(),
       home: const OmniOsShell(),
