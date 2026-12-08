@@ -34,3 +34,4 @@
 - **System / Default Privacy Password & Security Answers**: Hardware-backed Android Keystore / TEE prevents apps and non-root ADB from reading lock-screen or OPPO Privacy Safe passwords/answers.
 - **Saved Wi-Fi Passwords**: Restricted to system `wifi` UID; users can view them via *Settings → Wi-Fi → Share (QR Code)*.
 - **Silent Two-Way Cellular / Bluetooth Call Recording**: Blocked by Android 15 (`CAPTURE_AUDIO_OUTPUT` requires system/privileged signature).
+

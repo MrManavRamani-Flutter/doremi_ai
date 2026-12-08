@@ -60,6 +60,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
       'Mic': await Permission.microphone.isGranted,
       'Camera': await Permission.camera.isGranted,
       'Contacts': await Permission.contacts.isGranted,
+      'Calendar': await Permission.calendarFullAccess.isGranted,
     };
     bool allFiles = false;
     try {
@@ -83,6 +84,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
       Permission.microphone,
       Permission.camera,
       Permission.contacts,
+      Permission.calendarFullAccess,
       Permission.bluetoothConnect,
     ].request();
     await _checkPermissions();
@@ -163,7 +165,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
       appBar: AppBar(
         title: Row(
           children: [
-            const Text('OmniOS', style: TextStyle(fontWeight: FontWeight.bold)),
+            const Text('NovaOS', style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(width: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -363,7 +365,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('OmniOS System Control',
+                        const Text('NovaOS System Control',
                             style: TextStyle(
                                 fontWeight: FontWeight.bold, fontSize: 16)),
                         Text(
@@ -852,7 +854,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
         ),
         const SizedBox(height: 14),
         const Center(
-          child: Text('OmniOS v1.0.0 (Build 24)',
+          child: Text('NovaOS v1.0.0 (Build 25)',
               style: TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],

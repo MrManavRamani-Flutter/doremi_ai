@@ -7,6 +7,7 @@ import android.app.usage.UsageStatsManager
 import android.appwidget.AppWidgetManager
 import android.bluetooth.BluetoothManager
 import android.content.ComponentName
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -32,6 +33,7 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.StatFs
 import android.os.Vibrator
+import android.provider.CalendarContract
 import android.provider.CallLog
 import android.provider.MediaStore
 import android.provider.Settings
@@ -40,6 +42,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Calendar
 
 class MainActivity : FlutterActivity() {
     private val widgetChannelName = "com.doremi.doremi_flutter/widget"
@@ -576,6 +579,66 @@ class MainActivity : FlutterActivity() {
                                 }
                             } catch (_: Exception) {}
                             runOnUiThread { result.success(calls) }
+                        }.start()
+                    }
+                    "getCalendarEventsForMonth" -> {
+                        val year = call.argument<Int>("year") ?: Calendar.getInstance().get(Calendar.YEAR)
+                        val month = call.argument<Int>("month") ?: (Calendar.getInstance().get(Calendar.MONTH) + 1)
+                        Thread {
+                            val list = mutableListOf<Map<String, Any>>()
+                            try {
+                                val startCal = Calendar.getInstance().apply {
+                                    set(year, month - 1, 1, 0, 0, 0)
+                                    set(Calendar.MILLISECOND, 0)
+                                }
+                                val endCal = Calendar.getInstance().apply {
+                                    set(year, month - 1, getActualMaximum(Calendar.DAY_OF_MONTH), 23, 59, 59)
+                                    set(Calendar.MILLISECOND, 999)
+                                }
+                                val builder = CalendarContract.Instances.CONTENT_URI.buildUpon()
+                                ContentUris.appendId(builder, startCal.timeInMillis)
+                                ContentUris.appendId(builder, endCal.timeInMillis)
+
+                                val projection = arrayOf(
+                                    CalendarContract.Instances.TITLE,
+                                    CalendarContract.Instances.DESCRIPTION,
+                                    CalendarContract.Instances.BEGIN,
+                                    CalendarContract.Instances.END,
+                                    CalendarContract.Instances.ALL_DAY,
+                                    CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
+                                    CalendarContract.Instances.EVENT_LOCATION
+                                )
+                                contentResolver.query(
+                                    builder.build(),
+                                    projection,
+                                    null,
+                                    null,
+                                    "${CalendarContract.Instances.BEGIN} ASC"
+                                )?.use { cursor ->
+                                    val titleCol = cursor.getColumnIndexOrThrow(CalendarContract.Instances.TITLE)
+                                    val descCol = cursor.getColumnIndexOrThrow(CalendarContract.Instances.DESCRIPTION)
+                                    val beginCol = cursor.getColumnIndexOrThrow(CalendarContract.Instances.BEGIN)
+                                    val endCol = cursor.getColumnIndexOrThrow(CalendarContract.Instances.END)
+                                    val allDayCol = cursor.getColumnIndexOrThrow(CalendarContract.Instances.ALL_DAY)
+                                    val calNameCol = cursor.getColumnIndexOrThrow(CalendarContract.Instances.CALENDAR_DISPLAY_NAME)
+                                    val locCol = cursor.getColumnIndexOrThrow(CalendarContract.Instances.EVENT_LOCATION)
+                                    while (cursor.moveToNext() && list.size < 300) {
+                                        val title = cursor.getString(titleCol) ?: continue
+                                        list.add(
+                                            mapOf(
+                                                "title" to title,
+                                                "description" to (cursor.getString(descCol) ?: ""),
+                                                "beginMs" to cursor.getLong(beginCol),
+                                                "endMs" to cursor.getLong(endCol),
+                                                "allDay" to (cursor.getInt(allDayCol) == 1),
+                                                "calendar" to (cursor.getString(calNameCol) ?: "Calendar"),
+                                                "location" to (cursor.getString(locCol) ?: "")
+                                            )
+                                        )
+                                    }
+                                }
+                            } catch (_: Exception) {}
+                            runOnUiThread { result.success(list) }
                         }.start()
                     }
                     "getDeepHardwareDiagnostics" -> {
