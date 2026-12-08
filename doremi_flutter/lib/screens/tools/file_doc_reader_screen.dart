@@ -38,7 +38,6 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
   // Scanned files list
   List<Map<String, dynamic>> _scannedFiles = [];
   bool _scanning = false;
-  String _selectedFormat = 'All';
 
   static const _formats = ['All', 'PDF', 'DOC', 'PPT', 'ZIP', 'TXT/CSV', 'Other'];
 
@@ -302,80 +301,114 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                             ],
                           ),
                         ),
-                        if (_scannedFiles.isNotEmpty)
-                          SizedBox(
-                            height: 40,
-                            child: ListView(
-                              scrollDirection: Axis.horizontal,
-                              padding: const EdgeInsets.symmetric(horizontal: 12),
-                              children: _formats.map((fmt) {
-                                final count = fmt == 'All'
-                                    ? _scannedFiles.length
-                                    : _scannedFiles
-                                        .where((f) => _formatBucket(f['name'] as String) == fmt)
-                                        .length;
-                                return Padding(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  child: ChoiceChip(
-                                    label: Text('$fmt ($count)'),
-                                    selected: _selectedFormat == fmt,
-                                    onSelected: (_) =>
-                                        setState(() => _selectedFormat = fmt),
-                                  ),
-                                );
-                              }).toList(),
+                        if (_scannedFiles.isEmpty)
+                          const Expanded(
+                            child: Center(
+                              child: Padding(
+                                padding: EdgeInsets.all(24),
+                                child: Text(
+                                  'Tap "Scan All Files" to analyze storage and separate PDF, DOC, PPT, ZIP, TXT/CSV, APK & DB files into dedicated tabs.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: Colors.white60),
+                                ),
+                              ),
                             ),
-                          ),
-                        Expanded(
-                          child: _scannedFiles.isEmpty
-                              ? const Center(
-                                  child: Padding(
-                                    padding: EdgeInsets.all(24),
-                                    child: Text(
-                                      'Tap "Scan All Files" to list PDF, DOCX, PPTX, ZIP, TXT, CSV, JSON & APK files separated by format.',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(color: Colors.white60),
+                          )
+                        else
+                          Expanded(
+                            child: DefaultTabController(
+                              length: _formats.length,
+                              child: Column(
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                                    child: Builder(builder: (context) {
+                                      final totalMb = (_scannedFiles.fold<num>(
+                                                  0,
+                                                  (s, f) => s + ((f['size'] as num?) ?? 0)) /
+                                              (1024 * 1024))
+                                          .toStringAsFixed(1);
+                                      return Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: Text(
+                                          'Analyzed ${_scannedFiles.length} files • Total $totalMb MB',
+                                          style: const TextStyle(
+                                              fontSize: 12,
+                                              color: AppColors.gwenEmerald,
+                                              fontWeight: FontWeight.w600),
+                                        ),
+                                      );
+                                    }),
+                                  ),
+                                  TabBar(
+                                    isScrollable: true,
+                                    tabs: _formats.map((fmt) {
+                                      final count = fmt == 'All'
+                                          ? _scannedFiles.length
+                                          : _scannedFiles
+                                              .where((f) =>
+                                                  _formatBucket(f['name'] as String) ==
+                                                  fmt)
+                                              .length;
+                                      return Tab(text: '$fmt ($count)');
+                                    }).toList(),
+                                  ),
+                                  Expanded(
+                                    child: TabBarView(
+                                      children: _formats.map((fmt) {
+                                        final visible = fmt == 'All'
+                                            ? _scannedFiles
+                                            : _scannedFiles
+                                                .where((f) =>
+                                                    _formatBucket(f['name'] as String) ==
+                                                    fmt)
+                                                .toList();
+                                        if (visible.isEmpty) {
+                                          return Center(
+                                            child: Text('No $fmt files found',
+                                                style: const TextStyle(
+                                                    color: Colors.white54)),
+                                          );
+                                        }
+                                        return ListView.builder(
+                                          itemCount: visible.length,
+                                          itemBuilder: (context, idx) {
+                                            final f = visible[idx];
+                                            final name = f['name'] as String;
+                                            final path = f['path'] as String;
+                                            final sizeKb =
+                                                ((f['size'] as num) / 1024)
+                                                    .toStringAsFixed(1);
+                                            return ListTile(
+                                              leading: Icon(
+                                                name.toLowerCase().endsWith('.zip')
+                                                    ? Icons.folder_zip
+                                                    : name
+                                                            .toLowerCase()
+                                                            .endsWith('.pdf')
+                                                        ? Icons.picture_as_pdf
+                                                        : Icons.description,
+                                                color: AppColors.gwenCyan,
+                                              ),
+                                              title: Text(name,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis),
+                                              subtitle: Text('$sizeKb KB • $path',
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                      fontSize: 11)),
+                                              onTap: () => _openFile(path, name),
+                                            );
+                                          },
+                                        );
+                                      }).toList(),
                                     ),
                                   ),
-                                )
-                              : Builder(builder: (context) {
-                                  final visible = _selectedFormat == 'All'
-                                      ? _scannedFiles
-                                      : _scannedFiles
-                                          .where((f) =>
-                                              _formatBucket(f['name'] as String) ==
-                                              _selectedFormat)
-                                          .toList();
-                                  return ListView.builder(
-                                    itemCount: visible.length,
-                                    itemBuilder: (context, idx) {
-                                      final f = visible[idx];
-                                      final name = f['name'] as String;
-                                      final path = f['path'] as String;
-                                      final sizeKb =
-                                          ((f['size'] as num) / 1024).toStringAsFixed(1);
-                                      return ListTile(
-                                        leading: Icon(
-                                          name.toLowerCase().endsWith('.zip')
-                                              ? Icons.folder_zip
-                                              : name.toLowerCase().endsWith('.pdf')
-                                                  ? Icons.picture_as_pdf
-                                                  : Icons.description,
-                                          color: AppColors.gwenCyan,
-                                        ),
-                                        title: Text(name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis),
-                                        subtitle: Text('$sizeKb KB • $path',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(fontSize: 11)),
-                                        onTap: () => _openFile(path, name),
-                                      );
-                                    },
-                                  );
-                                }),
-                        ),
+                                ],
+                              ),
+                            ),
+                          ),
                       ],
                     )
                   : _buildReaderBody(),

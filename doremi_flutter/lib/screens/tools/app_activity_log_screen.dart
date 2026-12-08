@@ -177,3 +177,4 @@ class _AppActivityLogScreenState extends State<AppActivityLogScreen> {
     );
   }
 }
+

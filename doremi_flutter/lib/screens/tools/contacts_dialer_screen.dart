@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -13,10 +14,15 @@ class ContactsDialerScreen extends StatefulWidget {
 
 class _ContactsDialerScreenState extends State<ContactsDialerScreen>
     with SingleTickerProviderStateMixin {
+  static const _deviceChannel =
+      MethodChannel('com.doremi.doremi_flutter/device');
+
   late final TabController _tabController;
   List<Contact> _contacts = [];
   List<Contact> _filtered = [];
+  List<Map<String, dynamic>> _callLogs = [];
   bool _loading = false;
+  bool _loadingLogs = false;
   String? _error;
   String _dialNumber = '';
   final _searchController = TextEditingController();
@@ -24,8 +30,24 @@ class _ContactsDialerScreenState extends State<ContactsDialerScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
     _loadContacts();
+    _loadCallLogs();
+  }
+
+  Future<void> _loadCallLogs() async {
+    setState(() => _loadingLogs = true);
+    await Permission.phone.request();
+    try {
+      final raw = await _deviceChannel.invokeListMethod<dynamic>('getCallLogs');
+      if (raw != null && mounted) {
+        setState(() {
+          _callLogs =
+              raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        });
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _loadingLogs = false);
   }
 
   Future<void> _loadContacts() async {
@@ -97,6 +119,7 @@ class _ContactsDialerScreenState extends State<ContactsDialerScreen>
           tabs: const [
             Tab(icon: Icon(Icons.dialpad), text: 'Dialer'),
             Tab(icon: Icon(Icons.contacts), text: 'Contacts'),
+            Tab(icon: Icon(Icons.history), text: 'History'),
           ],
         ),
       ),
@@ -105,6 +128,7 @@ class _ContactsDialerScreenState extends State<ContactsDialerScreen>
         children: [
           _buildDialerTab(),
           _buildContactsTab(),
+          _buildCallHistoryTab(),
         ],
       ),
     );
@@ -263,6 +287,66 @@ class _ContactsDialerScreenState extends State<ContactsDialerScreen>
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildCallHistoryTab() {
+    if (_loadingLogs) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_callLogs.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('No call history found (Grant Phone permission).',
+                style: TextStyle(color: Colors.white60)),
+            const SizedBox(height: 10),
+            FilledButton(onPressed: _loadCallLogs, child: const Text('Refresh')),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadCallLogs,
+      child: ListView.builder(
+        itemCount: _callLogs.length,
+        itemBuilder: (context, idx) {
+          final c = _callLogs[idx];
+          final name = (c['name'] as String? ?? '').isNotEmpty
+              ? c['name'] as String
+              : (c['number'] as String? ?? 'Unknown');
+          final number = c['number'] as String? ?? '';
+          final type = c['type'] as String? ?? 'Other';
+          final durSec = (c['durationSec'] as num?)?.toInt() ?? 0;
+          final dt = DateTime.fromMillisecondsSinceEpoch(
+              (c['dateMs'] as num?)?.toInt() ?? 0);
+          final timeStr =
+              '${dt.day}/${dt.month} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+
+          final icon = type == 'Incoming'
+              ? Icons.call_received
+              : type == 'Outgoing'
+                  ? Icons.call_made
+                  : Icons.call_missed;
+          final color = type == 'Missed' || type == 'Rejected'
+              ? Colors.redAccent
+              : type == 'Incoming'
+                  ? AppColors.gwenEmerald
+                  : AppColors.gwenCyan;
+
+          return ListTile(
+            leading: Icon(icon, color: color),
+            title: Text(name),
+            subtitle: Text('$type • $timeStr • ${durSec}s'),
+            trailing: IconButton(
+              icon: const Icon(Icons.call, color: AppColors.gwenEmerald),
+              onPressed: () => _callNumber(number),
+            ),
+          );
+        },
+      ),
     );
   }
 }

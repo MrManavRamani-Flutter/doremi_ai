@@ -32,6 +32,7 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.StatFs
 import android.os.Vibrator
+import android.provider.CallLog
 import android.provider.MediaStore
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
@@ -528,6 +529,53 @@ class MainActivity : FlutterActivity() {
                                 logs.addAll(temp.reversed().take(150))
                             } catch (_: Exception) {}
                             runOnUiThread { result.success(logs) }
+                        }.start()
+                    }
+                    "getCallLogs" -> {
+                        Thread {
+                            val calls = mutableListOf<Map<String, Any>>()
+                            try {
+                                val projection = arrayOf(
+                                    CallLog.Calls.CACHED_NAME,
+                                    CallLog.Calls.NUMBER,
+                                    CallLog.Calls.TYPE,
+                                    CallLog.Calls.DATE,
+                                    CallLog.Calls.DURATION
+                                )
+                                contentResolver.query(
+                                    CallLog.Calls.CONTENT_URI,
+                                    projection,
+                                    null,
+                                    null,
+                                    "${CallLog.Calls.DATE} DESC"
+                                )?.use { cursor ->
+                                    val nameCol = cursor.getColumnIndexOrThrow(CallLog.Calls.CACHED_NAME)
+                                    val numCol = cursor.getColumnIndexOrThrow(CallLog.Calls.NUMBER)
+                                    val typeCol = cursor.getColumnIndexOrThrow(CallLog.Calls.TYPE)
+                                    val dateCol = cursor.getColumnIndexOrThrow(CallLog.Calls.DATE)
+                                    val durCol = cursor.getColumnIndexOrThrow(CallLog.Calls.DURATION)
+                                    while (cursor.moveToNext() && calls.size < 200) {
+                                        val typeCode = cursor.getInt(typeCol)
+                                        val typeLabel = when (typeCode) {
+                                            CallLog.Calls.INCOMING_TYPE -> "Incoming"
+                                            CallLog.Calls.OUTGOING_TYPE -> "Outgoing"
+                                            CallLog.Calls.MISSED_TYPE -> "Missed"
+                                            CallLog.Calls.REJECTED_TYPE -> "Rejected"
+                                            else -> "Other"
+                                        }
+                                        calls.add(
+                                            mapOf(
+                                                "name" to (cursor.getString(nameCol) ?: ""),
+                                                "number" to (cursor.getString(numCol) ?: ""),
+                                                "type" to typeLabel,
+                                                "dateMs" to cursor.getLong(dateCol),
+                                                "durationSec" to cursor.getLong(durCol)
+                                            )
+                                        )
+                                    }
+                                }
+                            } catch (_: Exception) {}
+                            runOnUiThread { result.success(calls) }
                         }.start()
                     }
                     "getDeepHardwareDiagnostics" -> {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
@@ -220,7 +221,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
       final v = {'name': files.first.name, 'path': files.first.path!};
       setState(() => _videos.insert(0, v));
       await _saveMedia();
-      if (mounted) _openVideoPlayer(v['path']!, v['name']!);
+      if (mounted) _openVideoPlayer(0);
     }
   }
 
@@ -232,9 +233,11 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
     setState(() => _currentTrackIndex = index);
   }
 
-  void _openVideoPlayer(String path, String name) {
+  void _openVideoPlayer(int index) {
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => _VideoPlayerPage(path: path, title: name)),
+      MaterialPageRoute(
+        builder: (_) => _VideoPlayerPage(videos: _videos, initialIndex: index),
+      ),
     );
   }
 
@@ -566,7 +569,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 11)),
-                      onTap: () => _openVideoPlayer(v['path']!, v['name']!),
+                      onTap: () => _openVideoPlayer(idx),
                     );
                   },
                 ),
@@ -632,61 +635,332 @@ class _VideoThumbWidgetState extends State<_VideoThumbWidget> {
 }
 
 class _VideoPlayerPage extends StatefulWidget {
-  final String path;
-  final String title;
-  const _VideoPlayerPage({required this.path, required this.title});
+  final List<Map<String, String>> videos;
+  final int initialIndex;
+  const _VideoPlayerPage({required this.videos, required this.initialIndex});
 
   @override
   State<_VideoPlayerPage> createState() => _VideoPlayerPageState();
 }
 
 class _VideoPlayerPageState extends State<_VideoPlayerPage> {
-  late final VideoPlayerController _controller;
+  VideoPlayerController? _controller;
+  late int _currentIndex;
   bool _ready = false;
+  bool _locked = false;
+  bool _landscape = false;
+  double _speed = 1.0;
+  double _zoom = 1.0;
+  bool _showCc = true;
+  String _ccText = '';
+  List<({Duration start, Duration end, String text})> _subs = [];
+  Timer? _sleepTimer;
+  int _sleepMinutes = 0;
 
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.file(File(widget.path))
-      ..initialize().then((_) {
+    _currentIndex = widget.initialIndex;
+    _loadVideo(_currentIndex);
+  }
+
+  Future<void> _loadVideo(int idx) async {
+    final old = _controller;
+    _controller = null;
+    if (mounted) setState(() => _ready = false);
+    await old?.dispose();
+
+    final path = widget.videos[idx]['path']!;
+    final ctrl = VideoPlayerController.file(File(path));
+    _controller = ctrl;
+    await ctrl.initialize();
+    ctrl.addListener(_onTick);
+    await ctrl.setPlaybackSpeed(_speed);
+    await ctrl.play();
+    if (mounted) setState(() => _ready = true);
+  }
+
+  void _onTick() {
+    if (!mounted || _controller == null) return;
+    if (_showCc && _subs.isNotEmpty) {
+      final pos = _controller!.value.position;
+      final found = _subs
+          .where((s) => pos >= s.start && pos <= s.end)
+          .map((s) => s.text)
+          .join('\n');
+      if (found != _ccText) _ccText = found;
+    }
+    setState(() {});
+  }
+
+  Future<void> _toggleOrientation() async {
+    _landscape = !_landscape;
+    await SystemChrome.setPreferredOrientations(
+      _landscape
+          ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+          : [DeviceOrientation.portraitUp],
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _cycleSpeed() async {
+    const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    final next = speeds[(speeds.indexOf(_speed) + 1) % speeds.length];
+    _speed = next;
+    await _controller?.setPlaybackSpeed(_speed);
+    if (mounted) setState(() {});
+  }
+
+  void _setSleepTimer(int mins) {
+    _sleepTimer?.cancel();
+    _sleepMinutes = mins;
+    if (mins > 0) {
+      _sleepTimer = Timer(Duration(minutes: mins), () {
+        _controller?.pause();
         if (mounted) {
-          setState(() => _ready = true);
-          _controller.play();
+          setState(() => _sleepMinutes = 0);
+          AppUi.showSnack(context, 'Sleep timer paused video');
         }
       });
+    }
+    setState(() {});
+  }
+
+  Future<void> _loadSrtSubtitles() async {
+    final files = await FilePicker.pickFiles(type: FileType.any);
+    if (files.isEmpty || files.first.path == null) return;
+    final raw = await File(files.first.path!).readAsString();
+    final parsed = <({Duration start, Duration end, String text})>[];
+    final blocks = raw.split(RegExp(r'\r?\n\r?\n'));
+    for (final b in blocks) {
+      final lines = b.trim().split(RegExp(r'\r?\n'));
+      if (lines.length < 3) continue;
+      final match = RegExp(
+        r'(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})',
+      ).firstMatch(lines[1]);
+      if (match != null) {
+        final s = Duration(
+          hours: int.parse(match.group(1)!),
+          minutes: int.parse(match.group(2)!),
+          seconds: int.parse(match.group(3)!),
+          milliseconds: int.parse(match.group(4)!),
+        );
+        final e = Duration(
+          hours: int.parse(match.group(5)!),
+          minutes: int.parse(match.group(6)!),
+          seconds: int.parse(match.group(7)!),
+          milliseconds: int.parse(match.group(8)!),
+        );
+        parsed.add((start: s, end: e, text: lines.skip(2).join('\n')));
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _subs = parsed;
+        _showCc = true;
+      });
+      AppUi.showSnack(context, 'Loaded ${parsed.length} subtitles');
+    }
+  }
+
+  String _fmt(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$m:$s';
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _sleepTimer?.cancel();
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    _controller?.removeListener(_onTick);
+    _controller?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final title = widget.videos[_currentIndex]['name'] ?? 'Video';
+    final ctrl = _controller;
+    final pos = ctrl?.value.position ?? Duration.zero;
+    final dur = ctrl?.value.duration ?? Duration.zero;
+
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(title: Text(widget.title)),
-      body: Center(
-        child: _ready
-            ? AspectRatio(
-                aspectRatio: _controller.value.aspectRatio,
-                child: VideoPlayer(_controller),
-              )
-            : const CircularProgressIndicator(),
-      ),
-      floatingActionButton: _ready
-          ? FloatingActionButton(
-              onPressed: () {
-                setState(() {
-                  _controller.value.isPlaying
-                      ? _controller.pause()
-                      : _controller.play();
-                });
-              },
-              child: Icon(_controller.value.isPlaying ? Icons.pause : Icons.play_arrow),
+      appBar: _locked
+          ? null
+          : AppBar(
+              backgroundColor: Colors.black87,
+              title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              actions: [
+                IconButton(
+                  tooltip: 'Load .SRT Subtitles / CC',
+                  icon: Icon(_showCc ? Icons.closed_caption : Icons.closed_caption_off),
+                  onPressed: _loadSrtSubtitles,
+                ),
+                PopupMenuButton<int>(
+                  tooltip: 'Sleep Timer',
+                  icon: Icon(Icons.timer_outlined,
+                      color: _sleepMinutes > 0 ? AppColors.gwenPink : Colors.white),
+                  onSelected: _setSleepTimer,
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 0, child: Text('Timer Off')),
+                    PopupMenuItem(value: 5, child: Text('5 min')),
+                    PopupMenuItem(value: 15, child: Text('15 min')),
+                    PopupMenuItem(value: 30, child: Text('30 min')),
+                    PopupMenuItem(value: 60, child: Text('60 min')),
+                  ],
+                ),
+                IconButton(
+                  tooltip: 'Rotate Screen',
+                  icon: const Icon(Icons.screen_rotation),
+                  onPressed: _toggleOrientation,
+                ),
+              ],
+            ),
+      body: Stack(
+        alignment: Alignment.center,
+        children: [
+          if (_ready && ctrl != null)
+            InteractiveViewer(
+              minScale: 0.5,
+              maxScale: 4.0,
+              child: Transform.scale(
+                scale: _zoom,
+                child: AspectRatio(
+                  aspectRatio: ctrl.value.aspectRatio,
+                  child: VideoPlayer(ctrl),
+                ),
+              ),
             )
-          : null,
+          else
+            const CircularProgressIndicator(),
+          if (_showCc && _ccText.isNotEmpty)
+            Positioned(
+              bottom: _locked ? 24 : 130,
+              left: 16,
+              right: 16,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.black87,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  _ccText,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, fontSize: 15),
+                ),
+              ),
+            ),
+          if (_locked)
+            Positioned(
+              top: 32,
+              right: 16,
+              child: FloatingActionButton.small(
+                backgroundColor: Colors.black54,
+                onPressed: () => setState(() => _locked = false),
+                child: const Icon(Icons.lock_open, color: Colors.white),
+              ),
+            )
+          else if (_ready && ctrl != null)
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: Container(
+                color: Colors.black87,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Text(_fmt(pos), style: const TextStyle(fontSize: 11)),
+                        Expanded(
+                          child: Slider(
+                            value: pos.inMilliseconds
+                                .toDouble()
+                                .clamp(0, dur.inMilliseconds.toDouble().clamp(1, 9e12)),
+                            max: dur.inMilliseconds.toDouble().clamp(1, 9e12),
+                            onChanged: (v) =>
+                                ctrl.seekTo(Duration(milliseconds: v.round())),
+                          ),
+                        ),
+                        Text(_fmt(dur), style: const TextStyle(fontSize: 11)),
+                      ],
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        IconButton(
+                          tooltip: 'Lock Controls',
+                          icon: const Icon(Icons.lock_outline),
+                          onPressed: () => setState(() => _locked = true),
+                        ),
+                        IconButton(
+                          tooltip: 'Previous Video',
+                          icon: const Icon(Icons.skip_previous),
+                          onPressed: _currentIndex > 0
+                              ? () {
+                                  _currentIndex--;
+                                  _loadVideo(_currentIndex);
+                                }
+                              : null,
+                        ),
+                        IconButton(
+                          tooltip: '-10s',
+                          icon: const Icon(Icons.replay_10),
+                          onPressed: () => ctrl.seekTo(
+                            pos - const Duration(seconds: 10),
+                          ),
+                        ),
+                        IconButton(
+                          iconSize: 36,
+                          icon: Icon(
+                              ctrl.value.isPlaying ? Icons.pause_circle : Icons.play_circle),
+                          onPressed: () {
+                            ctrl.value.isPlaying ? ctrl.pause() : ctrl.play();
+                            setState(() {});
+                          },
+                        ),
+                        IconButton(
+                          tooltip: '+10s',
+                          icon: const Icon(Icons.forward_10),
+                          onPressed: () => ctrl.seekTo(
+                            pos + const Duration(seconds: 10),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Next Video',
+                          icon: const Icon(Icons.skip_next),
+                          onPressed: _currentIndex + 1 < widget.videos.length
+                              ? () {
+                                  _currentIndex++;
+                                  _loadVideo(_currentIndex);
+                                }
+                              : null,
+                        ),
+                        TextButton(
+                          onPressed: _cycleSpeed,
+                          child: Text('${_speed}x',
+                              style: const TextStyle(color: AppColors.gwenCyan)),
+                        ),
+                        IconButton(
+                          tooltip: 'Zoom Cycle',
+                          icon: const Icon(Icons.zoom_in),
+                          onPressed: () => setState(
+                            () => _zoom = _zoom >= 2.0 ? 1.0 : _zoom + 0.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
