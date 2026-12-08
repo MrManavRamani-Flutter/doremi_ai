@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/common_ui.dart';
 import 'file_doc_reader_screen.dart';
+import 'folder_explorer_screen.dart';
+import 'image_viewer_screen.dart';
 import 'media_camera_screen.dart';
 
 class FileDetailsScreen extends StatefulWidget {
@@ -155,11 +157,42 @@ class _FileDetailsScreenState extends State<FileDetailsScreen> {
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                   const SizedBox(height: 10),
                   if (_isImageExt(lower))
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: InteractiveViewer(
-                        child: Image.file(file, height: 220, width: double.infinity, fit: BoxFit.contain),
-                      ),
+                    Column(
+                      children: [
+                        InkWell(
+                          onTap: () {
+                            Navigator.of(context).push(MaterialPageRoute(
+                              builder: (_) =>
+                                  ImageViewerScreen(imagePath: widget.filePath),
+                            ));
+                          },
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.file(
+                              file,
+                              height: 220,
+                              width: double.infinity,
+                              fit: BoxFit.contain,
+                              filterQuality: FilterQuality.high,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            icon: const Icon(Icons.zoom_in),
+                            label: const Text(
+                                'Open Ultra-Zoom Lossless Viewer (100x)'),
+                            onPressed: () {
+                              Navigator.of(context).push(MaterialPageRoute(
+                                builder: (_) => ImageViewerScreen(
+                                    imagePath: widget.filePath),
+                              ));
+                            },
+                          ),
+                        ),
+                      ],
                     )
                   else if (_isAudioExt(lower))
                     Row(
@@ -312,69 +345,6 @@ class _FileDetailsScreenState extends State<FileDetailsScreen> {
           color: highlight ? AppColors.gwenCyan : Colors.white,
         ),
       ),
-    );
-  }
-}
-
-class FolderExplorerScreen extends StatelessWidget {
-  final String folderPath;
-  final String? highlightPath;
-  const FolderExplorerScreen({
-    super.key,
-    required this.folderPath,
-    this.highlightPath,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final dir = Directory(folderPath);
-    List<FileSystemEntity> entries = [];
-    try {
-      entries = dir.listSync()
-        ..sort((a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()));
-    } catch (_) {}
-
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: Text(folderPath, maxLines: 1, overflow: TextOverflow.ellipsis),
-      ),
-      body: entries.isEmpty
-          ? const Center(child: Text('Folder is empty or requires All Files access.'))
-          : ListView.builder(
-              itemCount: entries.length,
-              itemBuilder: (context, idx) {
-                final e = entries[idx];
-                final isDir = e is Directory;
-                final name = e.uri.pathSegments.where((s) => s.isNotEmpty).last;
-                final isHighlighted = e.path == highlightPath;
-                return ListTile(
-                  tileColor: isHighlighted
-                      ? AppColors.gwenPink.withValues(alpha: 0.18)
-                      : null,
-                  leading: Icon(
-                    isDir ? Icons.folder : Icons.insert_drive_file,
-                    color: isDir ? Colors.amber : AppColors.gwenCyan,
-                  ),
-                  title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: isHighlighted
-                      ? const Text('Selected File',
-                          style: TextStyle(fontSize: 11, color: AppColors.gwenPink))
-                      : null,
-                  onTap: () {
-                    if (isDir) {
-                      Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => FolderExplorerScreen(folderPath: e.path),
-                      ));
-                    } else {
-                      Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => FileDetailsScreen(filePath: e.path),
-                      ));
-                    }
-                  },
-                );
-              },
-            ),
     );
   }
 }

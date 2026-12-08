@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'file_details_screen.dart';
+import 'image_viewer_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -33,6 +34,8 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
   List<Map<String, dynamic>> _photos = [];
   bool _showHiddenOnly = false;
   bool _scanningPhotos = false;
+  String _photoSort = 'newest'; // newest, oldest, name
+  String _photoFormat = 'All';
 
   // Audio
   final AudioPlayer _player = AudioPlayer();
@@ -42,10 +45,37 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   bool _scanningAudio = false;
+  String _audioSort = 'newest';
+  String _audioFormat = 'All';
 
   // Videos
   List<Map<String, String>> _videos = [];
   bool _scanningVideos = false;
+  String _videoSort = 'newest';
+  String _videoFormat = 'All';
+
+  final Map<String, int> _modCache = {};
+
+  int _getModifiedMs(String path, [dynamic rawMod]) {
+    if (rawMod is int && rawMod > 0) return rawMod;
+    if (rawMod is num && rawMod > 0) return rawMod.toInt();
+    final cached = _modCache[path];
+    if (cached != null) return cached;
+    try {
+      final ms = File(path).statSync().modified.millisecondsSinceEpoch;
+      _modCache[path] = ms;
+      return ms;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  String _extUpper(String path) {
+    final seg = path.split('/').last;
+    final dot = seg.lastIndexOf('.');
+    if (dot < 0 || dot == seg.length - 1) return '';
+    return seg.substring(dot + 1).toUpperCase();
+  }
 
   @override
   void initState() {
@@ -130,7 +160,11 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
         for (final item in res) {
           final m = Map<String, dynamic>.from(item as Map);
           if (!existingPaths.contains(m['path'])) {
-            _photos.add({'path': m['path'], 'hidden': m['hidden'] == true});
+            _photos.add({
+              'path': m['path'],
+              'hidden': m['hidden'] == true,
+              'modified': m['modified'] ?? 0,
+            });
             added++;
           }
         }
@@ -156,7 +190,11 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
           final m = Map<String, dynamic>.from(item as Map);
           final path = m['path'] as String;
           if (!existing.contains(path)) {
-            _tracks.add({'name': m['name'] as String, 'path': path});
+            _tracks.add({
+              'name': m['name'] as String,
+              'path': path,
+              'modified': '${m['modified'] ?? 0}',
+            });
             added++;
           }
         }
@@ -182,7 +220,11 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
           final m = Map<String, dynamic>.from(item as Map);
           final path = m['path'] as String;
           if (!existing.contains(path)) {
-            _videos.add({'name': m['name'] as String, 'path': path});
+            _videos.add({
+              'name': m['name'] as String,
+              'path': path,
+              'modified': '${m['modified'] ?? 0}',
+            });
             added++;
           }
         }
@@ -295,9 +337,39 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
   }
 
   Widget _buildPhotosTab() {
-    final visiblePhotos = _showHiddenOnly
-        ? _photos.where((p) => p['hidden'] == true).toList()
-        : _photos;
+    final availableExts = _photos
+        .map((p) => _extUpper(p['path'] as String))
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+
+    final visiblePhotos = _photos.where((p) {
+      if (_showHiddenOnly && p['hidden'] != true) return false;
+      if (_photoFormat != 'All' &&
+          _extUpper(p['path'] as String) != _photoFormat) {
+        return false;
+      }
+      return true;
+    }).toList();
+
+    visiblePhotos.sort((a, b) {
+      if (_photoSort == 'newest') {
+        return _getModifiedMs(b['path'] as String, b['modified'])
+            .compareTo(_getModifiedMs(a['path'] as String, a['modified']));
+      } else if (_photoSort == 'oldest') {
+        return _getModifiedMs(a['path'] as String, a['modified'])
+            .compareTo(_getModifiedMs(b['path'] as String, b['modified']));
+      }
+      return (a['path'] as String)
+          .split('/')
+          .last
+          .toLowerCase()
+          .compareTo((b['path'] as String).split('/').last.toLowerCase());
+    });
+
+    final galleryPaths =
+        visiblePhotos.map((e) => e['path'] as String).toList();
     final hiddenCount = _photos.where((p) => p['hidden'] == true).length;
 
     return Column(
@@ -336,24 +408,72 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
+        SizedBox(
+          height: 40,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             children: [
               ChoiceChip(
                 label: Text('All (${_photos.length})'),
                 selected: !_showHiddenOnly,
                 onSelected: (_) => setState(() => _showHiddenOnly = false),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               ChoiceChip(
                 label: Text('Hidden ($hiddenCount)'),
                 selected: _showHiddenOnly,
                 onSelected: (_) => setState(() => _showHiddenOnly = true),
               ),
+              const VerticalDivider(width: 14, indent: 8, endIndent: 8),
+              ChoiceChip(
+                label: const Text('Date ↓ Newest', style: TextStyle(fontSize: 11)),
+                selected: _photoSort == 'newest',
+                onSelected: (_) => setState(() => _photoSort = 'newest'),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('Date ↑ Oldest', style: TextStyle(fontSize: 11)),
+                selected: _photoSort == 'oldest',
+                onSelected: (_) => setState(() => _photoSort = 'oldest'),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('Name', style: TextStyle(fontSize: 11)),
+                selected: _photoSort == 'name',
+                onSelected: (_) => setState(() => _photoSort = 'name'),
+              ),
             ],
           ),
         ),
+        if (availableExts.isNotEmpty)
+          SizedBox(
+            height: 36,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: const Text('All Formats', style: TextStyle(fontSize: 10)),
+                    selected: _photoFormat == 'All',
+                    onSelected: (_) => setState(() => _photoFormat = 'All'),
+                  ),
+                ),
+                ...availableExts.map(
+                  (ext) => Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(ext, style: const TextStyle(fontSize: 10)),
+                      selected: _photoFormat == ext,
+                      onSelected: (_) => setState(() => _photoFormat = ext),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: visiblePhotos.isEmpty
               ? const Center(
@@ -392,14 +512,18 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                           'name': p.split('/').last,
                           'hidden': isHidden,
                         });
-                        if (mounted) {
+                        if (context.mounted) {
                           AppUi.showSnack(context, 'Moved photo to Trash');
                         }
                       },
                       onTap: () {
                         Navigator.of(context).push(
                           MaterialPageRoute(
-                            builder: (_) => FileDetailsScreen(filePath: p),
+                            builder: (_) => ImageViewerScreen(
+                              imagePath: p,
+                              galleryPaths: galleryPaths,
+                              initialIndex: idx,
+                            ),
                           ),
                         );
                       },
@@ -408,7 +532,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                         children: [
                           ClipRRect(
                             borderRadius: BorderRadius.circular(8),
-                            child: Image.file(File(p), fit: BoxFit.cover, cacheWidth: 300),
+                            child: Image.file(File(p), fit: BoxFit.cover, cacheWidth: 320),
                           ),
                           if (isHidden)
                             Positioned(
@@ -424,6 +548,29 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                                     size: 14, color: AppColors.gwenPink),
                               ),
                             ),
+                          Positioned(
+                            bottom: 4,
+                            right: 4,
+                            child: InkWell(
+                              onTap: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        FileDetailsScreen(filePath: p),
+                                  ),
+                                );
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.all(3),
+                                decoration: BoxDecoration(
+                                  color: Colors.black87,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: const Icon(Icons.info_outline,
+                                    size: 14, color: AppColors.gwenCyan),
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     );
@@ -439,6 +586,32 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
         (_currentTrackIndex >= 0 && _currentTrackIndex < _tracks.length)
             ? _tracks[_currentTrackIndex]
             : null;
+    final audioExts = _tracks
+        .map((t) => _extUpper(t['path'] ?? ''))
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    final visibleTracks = _tracks.where((t) {
+      if (_audioFormat != 'All' && _extUpper(t['path'] ?? '') != _audioFormat) {
+        return false;
+      }
+      return true;
+    }).toList();
+    visibleTracks.sort((a, b) {
+      if (_audioSort == 'newest') {
+        return _getModifiedMs(b['path']!, int.tryParse(b['modified'] ?? ''))
+            .compareTo(
+                _getModifiedMs(a['path']!, int.tryParse(a['modified'] ?? '')));
+      } else if (_audioSort == 'oldest') {
+        return _getModifiedMs(a['path']!, int.tryParse(a['modified'] ?? ''))
+            .compareTo(
+                _getModifiedMs(b['path']!, int.tryParse(b['modified'] ?? '')));
+      }
+      return (a['name'] ?? '')
+          .toLowerCase()
+          .compareTo((b['name'] ?? '').toLowerCase());
+    });
 
     return Column(
       children: [
@@ -468,9 +641,53 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
             ],
           ),
         ),
+        SizedBox(
+          height: 38,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              ChoiceChip(
+                label: const Text('Date ↓ Newest', style: TextStyle(fontSize: 11)),
+                selected: _audioSort == 'newest',
+                onSelected: (_) => setState(() => _audioSort = 'newest'),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('Date ↑ Oldest', style: TextStyle(fontSize: 11)),
+                selected: _audioSort == 'oldest',
+                onSelected: (_) => setState(() => _audioSort = 'oldest'),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('Name', style: TextStyle(fontSize: 11)),
+                selected: _audioSort == 'name',
+                onSelected: (_) => setState(() => _audioSort = 'name'),
+              ),
+              if (audioExts.isNotEmpty) ...[
+                const VerticalDivider(width: 14, indent: 8, endIndent: 8),
+                ChoiceChip(
+                  label: const Text('All', style: TextStyle(fontSize: 10)),
+                  selected: _audioFormat == 'All',
+                  onSelected: (_) => setState(() => _audioFormat = 'All'),
+                ),
+                ...audioExts.map(
+                  (ext) => Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: ChoiceChip(
+                      label: Text(ext, style: const TextStyle(fontSize: 10)),
+                      selected: _audioFormat == ext,
+                      onSelected: (_) => setState(() => _audioFormat = ext),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
         if (currentTrack != null)
           Card(
-            margin: const EdgeInsets.symmetric(horizontal: 12),
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
@@ -527,7 +744,7 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
             ),
           ),
         Expanded(
-          child: _tracks.isEmpty
+          child: visibleTracks.isEmpty
               ? const Center(
                   child: Text(
                     'Tap "Scan All Audio" to load all songs on your phone.',
@@ -535,59 +752,68 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                   ),
                 )
               : ListView.builder(
-                  itemCount: _tracks.length,
-                  itemBuilder: (context, idx) => ListTile(
-                    leading: Icon(
-                      idx == _currentTrackIndex ? Icons.equalizer : Icons.music_note,
-                      color: idx == _currentTrackIndex
-                          ? AppColors.gwenPink
-                          : Colors.white70,
-                    ),
-                    title: Text(_tracks[idx]['name'] ?? '',
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'File Details',
-                          icon: const Icon(Icons.info_outline,
-                              color: AppColors.gwenCyan),
-                          onPressed: () {
-                            Navigator.of(context).push(MaterialPageRoute(
-                              builder: (_) => FileDetailsScreen(
-                                  filePath: _tracks[idx]['path']!),
-                            ));
-                          },
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete_outline,
-                              color: Colors.redAccent),
-                          onPressed: () async {
-                            final ok = await AppUi.confirmDialog(
-                              context,
-                              title: 'Remove Audio?',
-                              message: 'Move "${_tracks[idx]['name']}" to Trash?',
-                              confirmText: 'Delete',
-                              isDestructive: true,
-                            );
-                            if (!ok || !mounted) return;
-                            final removed = _tracks.removeAt(idx);
-                            await _saveMedia();
-                            await _moveToMediaTrash({
-                              'type': 'audio',
-                              'name': removed['name'],
-                              'path': removed['path'],
-                            });
-                            if (mounted) {
-                              setState(() {});
-                              AppUi.showSnack(context, 'Moved audio to Trash');
-                            }
-                          },
-                        ),
-                      ],
-                    ),
-                    onTap: () => _playTrack(idx),
-                  ),
+                  itemCount: visibleTracks.length,
+                  itemBuilder: (context, idx) {
+                    final tr = visibleTracks[idx];
+                    final isCurrent = currentTrack?['path'] == tr['path'];
+                    return ListTile(
+                      leading: Icon(
+                        isCurrent ? Icons.equalizer : Icons.music_note,
+                        color: isCurrent ? AppColors.gwenPink : Colors.white70,
+                      ),
+                      title: Text(tr['name'] ?? '',
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'File Details',
+                            icon: const Icon(Icons.info_outline,
+                                color: AppColors.gwenCyan),
+                            onPressed: () {
+                              Navigator.of(context).push(MaterialPageRoute(
+                                builder: (_) =>
+                                    FileDetailsScreen(filePath: tr['path']!),
+                              ));
+                            },
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline,
+                                color: Colors.redAccent),
+                            onPressed: () async {
+                              final ok = await AppUi.confirmDialog(
+                                context,
+                                title: 'Remove Audio?',
+                                message: 'Move "${tr['name']}" to Trash?',
+                                confirmText: 'Delete',
+                                isDestructive: true,
+                              );
+                              if (!ok || !mounted) return;
+                              final origIdx = _tracks
+                                  .indexWhere((x) => x['path'] == tr['path']);
+                              if (origIdx < 0) return;
+                              final removed = _tracks.removeAt(origIdx);
+                              await _saveMedia();
+                              await _moveToMediaTrash({
+                                'type': 'audio',
+                                'name': removed['name'],
+                                'path': removed['path'],
+                              });
+                              if (context.mounted) {
+                                setState(() {});
+                                AppUi.showSnack(context, 'Moved audio to Trash');
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                      onTap: () {
+                        final origIdx =
+                            _tracks.indexWhere((x) => x['path'] == tr['path']);
+                        if (origIdx >= 0) _playTrack(origIdx);
+                      },
+                    );
+                  },
                 ),
         ),
       ],
@@ -595,6 +821,33 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
   }
 
   Widget _buildVideosTab() {
+    final videoExts = _videos
+        .map((v) => _extUpper(v['path'] ?? ''))
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    final visibleVideos = _videos.where((v) {
+      if (_videoFormat != 'All' && _extUpper(v['path'] ?? '') != _videoFormat) {
+        return false;
+      }
+      return true;
+    }).toList();
+    visibleVideos.sort((a, b) {
+      if (_videoSort == 'newest') {
+        return _getModifiedMs(b['path']!, int.tryParse(b['modified'] ?? ''))
+            .compareTo(
+                _getModifiedMs(a['path']!, int.tryParse(a['modified'] ?? '')));
+      } else if (_videoSort == 'oldest') {
+        return _getModifiedMs(a['path']!, int.tryParse(a['modified'] ?? ''))
+            .compareTo(
+                _getModifiedMs(b['path']!, int.tryParse(b['modified'] ?? '')));
+      }
+      return (a['name'] ?? '')
+          .toLowerCase()
+          .compareTo((b['name'] ?? '').toLowerCase());
+    });
+
     return Column(
       children: [
         Padding(
@@ -623,8 +876,52 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
             ],
           ),
         ),
+        SizedBox(
+          height: 38,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              ChoiceChip(
+                label: const Text('Date ↓ Newest', style: TextStyle(fontSize: 11)),
+                selected: _videoSort == 'newest',
+                onSelected: (_) => setState(() => _videoSort = 'newest'),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('Date ↑ Oldest', style: TextStyle(fontSize: 11)),
+                selected: _videoSort == 'oldest',
+                onSelected: (_) => setState(() => _videoSort = 'oldest'),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('Name', style: TextStyle(fontSize: 11)),
+                selected: _videoSort == 'name',
+                onSelected: (_) => setState(() => _videoSort = 'name'),
+              ),
+              if (videoExts.isNotEmpty) ...[
+                const VerticalDivider(width: 14, indent: 8, endIndent: 8),
+                ChoiceChip(
+                  label: const Text('All', style: TextStyle(fontSize: 10)),
+                  selected: _videoFormat == 'All',
+                  onSelected: (_) => setState(() => _videoFormat = 'All'),
+                ),
+                ...videoExts.map(
+                  (ext) => Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: ChoiceChip(
+                      label: Text(ext, style: const TextStyle(fontSize: 10)),
+                      selected: _videoFormat == ext,
+                      onSelected: (_) => setState(() => _videoFormat = ext),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
         Expanded(
-          child: _videos.isEmpty
+          child: visibleVideos.isEmpty
               ? const Center(
                   child: Text(
                     'Tap "Scan All Videos" to find and play all phone videos.',
@@ -632,9 +929,9 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                   ),
                 )
               : ListView.builder(
-                  itemCount: _videos.length,
+                  itemCount: visibleVideos.length,
                   itemBuilder: (context, idx) {
-                    final v = _videos[idx];
+                    final v = visibleVideos[idx];
                     return ListTile(
                       leading: _VideoThumbWidget(path: v['path']!),
                       title: Text(v['name'] ?? '',
@@ -669,14 +966,17 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                                 isDestructive: true,
                               );
                               if (!ok || !mounted) return;
-                              final removed = _videos.removeAt(idx);
+                              final origIdx = _videos
+                                  .indexWhere((x) => x['path'] == v['path']);
+                              if (origIdx < 0) return;
+                              final removed = _videos.removeAt(origIdx);
                               await _saveMedia();
                               await _moveToMediaTrash({
                                 'type': 'video',
                                 'name': removed['name'],
                                 'path': removed['path'],
                               });
-                              if (mounted) {
+                              if (context.mounted) {
                                 setState(() {});
                                 AppUi.showSnack(context, 'Moved video to Trash');
                               }
@@ -684,7 +984,16 @@ class _MediaCameraScreenState extends State<MediaCameraScreen>
                           ),
                         ],
                       ),
-                      onTap: () => _openVideoPlayer(idx),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => VideoPlayerScreen(
+                              videos: visibleVideos,
+                              initialIndex: idx,
+                            ),
+                          ),
+                        );
+                      },
                     );
                   },
                 ),

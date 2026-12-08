@@ -35,6 +35,21 @@ class _ThemeStudioScreenState extends State<ThemeStudioScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _applyWidgetStyle(int idx) async {
+    final style = ThemeManager.widgetStyles[idx];
+    await _mgr.setWidgetStyleIndex(idx);
+    try {
+      await _deviceChannel.invokeMethod('setWidgetStyle', {
+        'bgColor': style['bg'] as int,
+        'accentColor': style['accent'] as int,
+        'title': _mgr.appName,
+      });
+    } catch (_) {}
+    if (mounted) {
+      AppUi.showSnack(context, 'Home Widget style updated to "${style['name']}"!');
+    }
+  }
+
   Future<void> _applyLauncherPreset(Map<String, String> preset) async {
     final alias = preset['alias']!;
     final label = preset['label']!;
@@ -158,6 +173,86 @@ class _ThemeStudioScreenState extends State<ThemeStudioScreen> {
             ),
           ),
           const SizedBox(height: 14),
+          const Text('All Widgets UI & Home Widget Customizer',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Widget Corner Style (Cards, Inputs, Buttons, Dialogs)',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Sharp (6px)'),
+                        selected: _mgr.cardRadius <= 8,
+                        onSelected: (_) => _mgr.setCardRadius(6.0),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Rounded (14px)'),
+                        selected: _mgr.cardRadius > 8 && _mgr.cardRadius < 20,
+                        onSelected: (_) => _mgr.setCardRadius(14.0),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Pill (24px)'),
+                        selected: _mgr.cardRadius >= 20,
+                        onSelected: (_) => _mgr.setCardRadius(24.0),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Home Dashboard Tools Layout',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ChoiceChip(
+                        avatar: const Icon(Icons.grid_view, size: 16),
+                        label: const Text('2-Column Grid'),
+                        selected: !_mgr.useListLayout,
+                        onSelected: (_) => _mgr.setUseListLayout(false),
+                      ),
+                      ChoiceChip(
+                        avatar: const Icon(Icons.view_list, size: 16),
+                        label: const Text('Compact List'),
+                        selected: _mgr.useListLayout,
+                        onSelected: (_) => _mgr.setUseListLayout(true),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Android Home Screen Widget Style',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: List.generate(ThemeManager.widgetStyles.length, (i) {
+                      final ws = ThemeManager.widgetStyles[i];
+                      final active = _mgr.widgetStyleIndex == i;
+                      return ChoiceChip(
+                        avatar: CircleAvatar(
+                          radius: 8,
+                          backgroundColor: Color(ws['accent'] as int),
+                        ),
+                        label: Text(ws['name'] as String),
+                        selected: active,
+                        onSelected: (_) => _applyWidgetStyle(i),
+                      );
+                    }),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
           const Text('20 Curated Themes',
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
           const SizedBox(height: 10),
@@ -175,14 +270,14 @@ class _ThemeStudioScreenState extends State<ThemeStudioScreen> {
               final p = ThemeManager.presets[idx];
               final selected = _mgr.themeIndex == idx;
               return InkWell(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(_mgr.cardRadius),
                 onTap: () => _mgr.setThemeIndex(idx),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 250),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: p.surface,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(_mgr.cardRadius),
                     border: Border.all(
                       color: selected ? p.primary : Colors.white12,
                       width: selected ? 2.2 : 1,

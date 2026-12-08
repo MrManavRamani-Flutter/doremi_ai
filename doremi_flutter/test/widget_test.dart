@@ -1,30 +1,58 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:doremi_flutter/main.dart';
+import 'package:doremi_flutter/theme/app_theme.dart';
+import 'package:doremi_flutter/theme/theme_manager.dart';
+import 'package:doremi_flutter/screens/tools/theme_studio_screen.dart';
+import 'package:doremi_flutter/screens/tools/folder_explorer_screen.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const OmniOsApp());
+  test('ThemeManager has 20 presets and configurable card radius / layout', () {
+    final mgr = ThemeManager();
+    expect(ThemeManager.presets.length, 20);
+    expect(ThemeManager.widgetStyles.length, 5);
+    expect(mgr.cardRadius, 14.0);
+    final theme = AppTheme.buildTheme(
+      ThemeManager.presets.first,
+      fontFamily: mgr.fontFamily,
+      cardRadius: 24.0,
+    );
+    expect(theme.useMaterial3, isTrue);
+  });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  testWidgets('ThemeStudioScreen renders widget and layout customizer',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildTheme(ThemeManager.presets.first),
+        home: const ThemeStudioScreen(),
+      ),
+    );
+    expect(find.text('Brand, Icon & Theme Studio'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('All Widgets UI & Home Widget Customizer'),
+      250.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('All Widgets UI & Home Widget Customizer'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('20 Curated Themes'),
+      250.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('20 Curated Themes'), findsOneWidget);
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+  testWidgets('FolderExplorerScreen renders date asc/desc and format controls',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildTheme(ThemeManager.presets.first),
+        home: const FolderExplorerScreen(folderPath: '/tmp'),
+      ),
+    );
     await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.text('Direct File & Folder Explorer'), findsOneWidget);
+    expect(find.text('Newest ↓'), findsOneWidget);
+    expect(find.text('Oldest ↑'), findsOneWidget);
   });
 }

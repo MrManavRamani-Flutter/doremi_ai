@@ -11,6 +11,7 @@ import 'tools/calculator_screen.dart';
 import 'tools/calendar_screen.dart';
 import 'tools/contacts_dialer_screen.dart';
 import 'tools/file_doc_reader_screen.dart';
+import 'tools/folder_explorer_screen.dart';
 import 'tools/issue_queue_screen.dart';
 import 'tools/media_camera_screen.dart';
 import 'tools/system_tools_screen.dart';
@@ -157,6 +158,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
       'music' => const MediaCameraScreen(initialTab: 1),
       'videos' => const MediaCameraScreen(initialTab: 2),
       'files' => const FileDocReaderScreen(initialMode: 'all'),
+      'folders' => const FolderExplorerScreen(),
       'cleaner' => const SecurityCleanerScreen(),
       'clock' => const ClockToolsScreen(),
       'translator' => const OfflineTranslatorScreen(),
@@ -179,7 +181,6 @@ class _OmniOsShellState extends State<OmniOsShell> {
         _permStatus.values.where((v) => !v).length + (_hasAllFiles ? 0 : 1);
 
     return Scaffold(
-      backgroundColor: AppColors.background,
       appBar: AppBar(
         title: Row(
           children: [
@@ -345,7 +346,9 @@ class _OmniOsShellState extends State<OmniOsShell> {
   }
 
   Widget _buildHomeDashboard() {
+    final radius = _themeMgr.cardRadius;
     final tiles = [
+      ('Files & Folders', Icons.folder_open, AppColors.gwenCyan, const FolderExplorerScreen()),
       ('Wi-Fi & BT', Icons.wifi, AppColors.gwenCyan, const ConnectivityManagerScreen()),
       ('Contacts & Dialer', Icons.call, AppColors.gwenEmerald, const ContactsDialerScreen()),
       ('Calculator', Icons.calculate, AppColors.gwenEmerald, const CalculatorScreen()),
@@ -363,7 +366,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
       children: [
         Container(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular((radius + 4).clamp(6.0, 28.0)),
             gradient: const LinearGradient(
               colors: [Color(0xFF1F233A), Color(0xFF161828)],
               begin: Alignment.topLeft,
@@ -468,49 +471,75 @@ class _OmniOsShellState extends State<OmniOsShell> {
             ),
           ),
         const SizedBox(height: 12),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: tiles.length,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.7,
+        if (_themeMgr.useListLayout)
+          ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: tiles.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (context, idx) {
+              final (title, icon, color, screen) = tiles[idx];
+              return Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: color.withValues(alpha: 0.16),
+                    child: Icon(icon, color: color, size: 22),
+                  ),
+                  title: Text(title,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w600, fontSize: 14)),
+                  trailing: const Icon(Icons.chevron_right, size: 20),
+                  onTap: () => _push(screen),
+                ),
+              );
+            },
+          )
+        else
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: tiles.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 1.7,
+            ),
+            itemBuilder: (context, idx) {
+              final (title, icon, color, screen) = tiles[idx];
+              return InkWell(
+                onTap: () => _push(screen),
+                borderRadius: BorderRadius.circular(radius),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: _themeMgr.current.surface,
+                    borderRadius: BorderRadius.circular(radius),
+                    border: Border.all(color: color.withValues(alpha: 0.3)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(icon, color: color, size: 26),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(title,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w600, fontSize: 13)),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
-          itemBuilder: (context, idx) {
-            final (title, icon, color, screen) = tiles[idx];
-            return InkWell(
-              onTap: () => _push(screen),
-              borderRadius: BorderRadius.circular(14),
-              child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: color.withValues(alpha: 0.3)),
-                ),
-                child: Row(
-                  children: [
-                    Icon(icon, color: color, size: 26),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(title,
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w600, fontSize: 13)),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
       ],
     );
   }
 
   Widget _buildMediaFilesHub() {
     final items = [
+      ('Direct File & Folder Explorer', 'Browse every folder, sort by date ↑↓ & filter format', Icons.folder_open, AppColors.gwenCyan, const FolderExplorerScreen()),
       ('Photos & Hidden Scanner', 'Scan camera, gallery & hidden folders', Icons.photo_library, AppColors.gwenPink, const MediaCameraScreen(initialTab: 0)),
       ('Audio & Music Player', 'Scan & play all MP3, WAV, M4A files', Icons.library_music, Colors.purpleAccent, const MediaCameraScreen(initialTab: 1)),
       ('Video Player', 'Scan & play all MP4, MKV, MOV videos', Icons.video_library, Colors.deepOrangeAccent, const MediaCameraScreen(initialTab: 2)),
@@ -921,7 +950,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
         ),
         const SizedBox(height: 14),
         Center(
-          child: Text('${_themeMgr.appName} v2.2.0 (Build 30)',
+          child: Text('${_themeMgr.appName} v2.3.0 (Build 31)',
               style: const TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],

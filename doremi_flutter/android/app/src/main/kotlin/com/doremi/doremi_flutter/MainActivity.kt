@@ -295,12 +295,14 @@ class MainActivity : FlutterActivity() {
                                     while (cursor.moveToNext() && photos.size < 400) {
                                         val p = cursor.getString(pathCol) ?: continue
                                         if (seen.add(p) && File(p).exists()) {
-                                            val isHidden = p.contains("/.") || File(p).name.startsWith(".")
+                                            val f = File(p)
+                                            val isHidden = p.contains("/.") || f.name.startsWith(".")
                                             photos.add(
                                                 mapOf(
                                                     "path" to p,
-                                                    "name" to (cursor.getString(nameCol) ?: File(p).name),
+                                                    "name" to (cursor.getString(nameCol) ?: f.name),
                                                     "size" to cursor.getLong(sizeCol),
+                                                    "modified" to f.lastModified(),
                                                     "hidden" to isHidden
                                                 )
                                             )
@@ -354,11 +356,13 @@ class MainActivity : FlutterActivity() {
                                         val p = cursor.getString(pathCol) ?: continue
                                         val ext = File(p).extension.lowercase()
                                         if (extSet.contains(ext) && seen.add(p) && File(p).exists()) {
+                                            val f = File(p)
                                             filesList.add(
                                                 mapOf(
                                                     "path" to p,
-                                                    "name" to (cursor.getString(nameCol) ?: File(p).name),
+                                                    "name" to (cursor.getString(nameCol) ?: f.name),
                                                     "size" to cursor.getLong(sizeCol),
+                                                    "modified" to f.lastModified(),
                                                     "hidden" to p.contains("/.")
                                                 )
                                             )
@@ -393,11 +397,13 @@ class MainActivity : FlutterActivity() {
                                     while (cursor.moveToNext() && list.size < 400) {
                                         val p = cursor.getString(pathCol) ?: continue
                                         if (seen.add(p) && File(p).exists()) {
+                                            val f = File(p)
                                             list.add(
                                                 mapOf(
                                                     "path" to p,
-                                                    "name" to (cursor.getString(nameCol) ?: File(p).name),
-                                                    "size" to cursor.getLong(sizeCol)
+                                                    "name" to (cursor.getString(nameCol) ?: f.name),
+                                                    "size" to cursor.getLong(sizeCol),
+                                                    "modified" to f.lastModified()
                                                 )
                                             )
                                         }
@@ -435,11 +441,13 @@ class MainActivity : FlutterActivity() {
                                     while (cursor.moveToNext() && list.size < 300) {
                                         val p = cursor.getString(pathCol) ?: continue
                                         if (seen.add(p) && File(p).exists()) {
+                                            val f = File(p)
                                             list.add(
                                                 mapOf(
                                                     "path" to p,
-                                                    "name" to (cursor.getString(nameCol) ?: File(p).name),
-                                                    "size" to cursor.getLong(sizeCol)
+                                                    "name" to (cursor.getString(nameCol) ?: f.name),
+                                                    "size" to cursor.getLong(sizeCol),
+                                                    "modified" to f.lastModified()
                                                 )
                                             )
                                         }
@@ -687,6 +695,19 @@ class MainActivity : FlutterActivity() {
                             result.success(false)
                         }
                     }
+                    "setWidgetStyle" -> {
+                        val bgColor = (call.argument<Number>("bgColor")?.toLong()?.toInt()) ?: 0xFF181826.toInt()
+                        val accentColor = (call.argument<Number>("accentColor")?.toLong()?.toInt()) ?: 0xFF10B981.toInt()
+                        val title = call.argument<String>("title") ?: "RoyalPixel 36"
+                        getSharedPreferences("widget_prefs", Context.MODE_PRIVATE)
+                            .edit()
+                            .putInt("bg_color", bgColor)
+                            .putInt("accent_color", accentColor)
+                            .putString("title", title)
+                            .apply()
+                        DoremiWidgetProvider.refreshAllWidgets(this)
+                        result.success(true)
+                    }
                     "getDeepHardwareDiagnostics" -> {
                         try {
                             val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -778,6 +799,7 @@ class MainActivity : FlutterActivity() {
                             "path" to child.absolutePath,
                             "name" to child.name,
                             "size" to child.length(),
+                            "modified" to child.lastModified(),
                             "hidden" to hidden
                         )
                     )

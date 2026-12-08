@@ -1,17 +1,25 @@
-# doremi_flutter
+# RoyalPixel 36 (`doremi_flutter`)
 
-A new Flutter project.
+Offline-first Android personal utility, direct file/folder explorer, ultra-zoom lossless media suite, accounts vault, theme studio, and voice companion.
 
-## Getting Started
+- **Current Version:** `2.3.0+31`
+- **Package ID:** `com.doremi.doremi_flutter`
 
-This project is a starting point for a Flutter application.
+## Key Directories
+- `lib/screens/omni_os_shell.dart` — Main 4-tab shell (`Home`, `Files & Media`, `Schedule`, `System`)
+- `lib/screens/tools/folder_explorer_screen.dart` — Direct device storage explorer (Date ↑/↓, Name, Size, Category & Exact Format filters, Hidden items toggle)
+- `lib/screens/tools/image_viewer_screen.dart` — Dedicated full-resolution lossless Image Viewer (`0.25x – 100x` zoom, HD vs Raw Pixel toggle)
+- `lib/screens/tools/media_camera_screen.dart` — Photos, Audio, & Videos scanner and players with Date ↑/↓ and Format filters
+- `lib/screens/tools/file_doc_reader_screen.dart` — PDF, DOCX, PPTX, ZIP, TXT/CSV/JSON reader with Date ↑/↓ and Format tabs
+- `lib/screens/tools/file_details_screen.dart` — File origin detection, metadata, companion links, and location opener
+- `lib/screens/tools/accounts_vault_screen.dart` — Saved App Vault with Quick-Fill Phone & Email profiles
+- `lib/screens/tools/calendar_screen.dart` — Gujarati–English Calendar with `showDatePicker` & Google Calendar sync
+- `lib/screens/tools/theme_studio_screen.dart` — 20 Themes, Fonts, Global Widget Radius/Layout, Launcher Icon & Home Widget Customizer
+- `android/app/src/main/kotlin/com/doremi/doremi_flutter/` — Native Android MethodChannels (`MainActivity.kt`, `DoremiWidgetProvider.kt`)
 
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Build & Verify
+```bash
+cd doremi_flutter
+flutter analyze lib/ test/
+flutter build apk --release
+```

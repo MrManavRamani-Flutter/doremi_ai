@@ -1,8 +1,8 @@
-# OmniOS — Known Issues, Root Causes & Prevention Checklist
+# RoyalPixel 36 — Known Issues, Root Causes & Prevention Checklist
 
 ## Current Release
-- **App Name**: OmniOS (`com.doremi.doremi_flutter`)
-- **Version**: `1.0.0` (Android `versionCode: 24` — kept monotonic so `adb install -r` preserves user data without `INSTALL_FAILED_VERSION_DOWNGRADE`)
+- **App Name**: RoyalPixel 36 (`com.doremi.doremi_flutter`)
+- **Version**: `2.3.0 (Build 31)` (Android `versionCode: 31` — kept monotonic so `adb install -r` preserves user data without `INSTALL_FAILED_VERSION_DOWNGRADE`)
 
 ---
 

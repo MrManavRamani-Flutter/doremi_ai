@@ -178,6 +178,27 @@ class _GujaratiEnglishCalendarScreenState
         title: const Text('Gujarati + Google Calendar'),
         actions: [
           IconButton(
+            tooltip: 'Pick Any Date',
+            icon: const Icon(Icons.date_range),
+            onPressed: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: _selectedDate,
+                firstDate: DateTime(1950),
+                lastDate: DateTime(2100),
+              );
+              if (picked != null && mounted) {
+                final monthChanged = picked.year != _focusedMonth.year ||
+                    picked.month != _focusedMonth.month;
+                setState(() {
+                  _selectedDate = picked;
+                  _focusedMonth = DateTime(picked.year, picked.month);
+                });
+                if (monthChanged) _loadCalendarEvents();
+              }
+            },
+          ),
+          IconButton(
             tooltip: 'Sync Google Calendar',
             icon: _loadingEvents
                 ? const SizedBox(

@@ -65,11 +65,22 @@ class ThemeManager extends ChangeNotifier {
     {'alias': '.AliasRoyPro', 'label': 'RoyPixel Pro', 'desc': 'Cobalt Shield'},
   ];
 
+  static const List<Map<String, dynamic>> widgetStyles = [
+    {'name': 'Obsidian', 'bg': 0xFF181826, 'accent': 0xFF10B981},
+    {'name': 'Royal Gold', 'bg': 0xFF19142E, 'accent': 0xFFF5C451},
+    {'name': 'Cyber Pink', 'bg': 0xFF15182B, 'accent': 0xFFEC4899},
+    {'name': 'Ocean Cyan', 'bg': 0xFF0F2336, 'accent': 0xFF06B6D4},
+    {'name': 'Emerald', 'bg': 0xFF0E2118, 'accent': 0xFF34D399},
+  ];
+
   int _themeIndex = 0;
   double _fontScale = 1.0;
   String _fontFamily = 'System';
   String _appName = 'RoyalPixel 36';
   String _launcherAlias = '.AliasRoyalPixel';
+  double _cardRadius = 14.0;
+  bool _useListLayout = false;
+  int _widgetStyleIndex = 0;
 
   int get themeIndex => _themeIndex;
   AppThemePreset get current => presets[_themeIndex.clamp(0, presets.length - 1)];
@@ -77,6 +88,9 @@ class ThemeManager extends ChangeNotifier {
   String get fontFamily => _fontFamily;
   String get appName => _appName;
   String get launcherAlias => _launcherAlias;
+  double get cardRadius => _cardRadius;
+  bool get useListLayout => _useListLayout;
+  int get widgetStyleIndex => _widgetStyleIndex;
 
   Future<void> initialize() async {
     final prefs = await SharedPreferences.getInstance();
@@ -85,6 +99,10 @@ class ThemeManager extends ChangeNotifier {
     _fontFamily = prefs.getString('font_family') ?? 'System';
     _appName = prefs.getString('custom_app_name') ?? 'RoyalPixel 36';
     _launcherAlias = prefs.getString('launcher_alias') ?? '.AliasRoyalPixel';
+    _cardRadius = (prefs.getDouble('card_radius') ?? 14.0).clamp(4.0, 26.0);
+    _useListLayout = prefs.getBool('use_list_layout') ?? false;
+    _widgetStyleIndex =
+        (prefs.getInt('widget_style_index') ?? 0).clamp(0, widgetStyles.length - 1);
     notifyListeners();
   }
 
@@ -120,6 +138,27 @@ class ThemeManager extends ChangeNotifier {
     _fontFamily = family;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('font_family', _fontFamily);
+    notifyListeners();
+  }
+
+  Future<void> setCardRadius(double radius) async {
+    _cardRadius = radius.clamp(4.0, 26.0);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble('card_radius', _cardRadius);
+    notifyListeners();
+  }
+
+  Future<void> setUseListLayout(bool useList) async {
+    _useListLayout = useList;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('use_list_layout', _useListLayout);
+    notifyListeners();
+  }
+
+  Future<void> setWidgetStyleIndex(int idx) async {
+    _widgetStyleIndex = idx.clamp(0, widgetStyles.length - 1);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('widget_style_index', _widgetStyleIndex);
     notifyListeners();
   }
 }

@@ -1,10 +1,52 @@
-# 📜 Doremi AI — Version History & Feature Matrix
+# RoyalPixel 36 — Version History & Feature Matrix
 
 Har ek update ke baad version number increment hota hai aur us version ke har ek feature ka complete record yahan maintain kiya jata hai.
 
 ---
 
-## 📌 Current Version: `v3.5.2` (Build: *High-Contrast Cyber-Glass UI Dashboard & Zero-Blend Visibility Engine*)
+## Current Mobile Release: `v2.3.0 (Build 31)` — Direct File & Folder Explorer, Lossless 100x Image Viewer, Global UI & Widget Customizer + Quick-Fill Vault
+- **Application ID:** `com.doremi.doremi_flutter` (`version: 2.3.0+31`)
+- **Platform:** Android (`compileSdk = 37`, verified on OPPO Reno 8T 5G / Android 15)
+
+| Category | Feature Name | Description & Behavior |
+| :--- | :--- | :--- |
+| **Direct Folder Explorer** | `FolderExplorerScreen` (`folder_explorer_screen.dart`) | Direct phone storage browser (`/storage/emulated/0`) with quick-jump root chips (`Download`, `DCIM`, `Camera`, `Screenshots`, `Pictures`, `Documents`, `Movies`, `Music`, `WhatsApp`, `Telegram`), parent (`..`) navigation, search, hidden (`.*`) toggle, **Date ↑/↓**, **Name A-Z/Z-A**, **Size ↓**, **Format** sorting, `Folders Top` switch, Category filters, and dynamic exact extension chips (`.jpg`, `.png`, `.mp4`, `.pdf`, etc.). Opens Images, Videos, Docs/PDF/ZIP directly in-app. |
+| **Lossless Image Viewer** | `ImageViewerScreen` (`image_viewer_screen.dart`) | Separate dedicated full-screen image previewer rendering full original resolution without `cacheWidth` downsampling. Includes pinch-to-zoom, `+`/`-` Zoom In/Out buttons, double-tap (4x/1x), logarithmic zoom slider up to **100x (`10,000%`)**, **HD Smooth vs Raw Pixel Sharpness** toggle, resolution & size HUD, copy path, and prev/next navigation. |
+| **Media Hub Filtering** | `MediaCameraScreen` | Added **Date ↓ Newest / Date ↑ Oldest / Name** sorting and exact extension filters across **Photos**, **Audio**, and **Videos** tabs; tapping any photo opens `ImageViewerScreen`. Native `MainActivity.kt` scanners now attach `lastModified` epoch timestamps. |
+| **Doc Reader Sorting** | `FileDocReaderScreen` | Added **Date ↓ Newest / Date ↑ Oldest / Name A→Z / Size ↓** sorting alongside format tabs (`All`, `PDF`, `DOC`, `PPT`, `ZIP`, `TXT/CSV`, `Other`) and image redirection to `ImageViewerScreen`. |
+| **Global Widget UI & Home Widget Customizer** | `ThemeManager`, `AppTheme`, `ThemeStudioScreen`, `OmniOsShell`, `DoremiWidgetProvider` | Added global **Widget Corner Style** (`Sharp 6px`, `Rounded 14px`, `Pill 24px`) styling Cards, Inputs, Buttons, Chips, Dialogs & Dashboard tiles; **Home Dashboard Layout** (`2-Column Grid` vs `Compact List`); and **Android Home Screen Widget Style** (`Obsidian`, `Royal Gold`, `Cyber Pink`, `Ocean Cyan`, `Emerald`) with real-time `RemoteViews` updates via `setWidgetStyle`. |
+| **Quick-Fill Accounts Vault** | `AccountsVaultScreen` | Removed old password-file scanner and ZIP cracker; added pre-saved Quick-Fill Phone & Email profiles (`vault_quick_phones`, `vault_quick_emails`) with 1-tap entry chips for App, Phone, Email, Username, Password, Security Q&A, and Category. |
+| **Calendar Date Picker** | `GujaratiEnglishCalendarScreen` | Added AppBar `showDatePicker` jump-to-date selector synced with Google Calendar events & Gujarati Tithi view. |
+
+---
+
+## Previous Mobile Releases
+
+### `v2.2.0 (Build 30)` — Auto Issue Queue & Auto-Dismiss SnackBars
+- Added `IssueLogger`, `IssueQueueScreen`, and `./scripts/pre_build_scan.sh` pre-build Flutter analyzer + logcat issue scanner (`NEXT_VERSION_FIX_QUEUE.md`).
+- Fixed floating `SnackBar` timer via `AppUi.showSnack` so notifications with action buttons auto-close reliably.
+
+### `v2.1.0 (Build 29)` — In-App Brand/Icon Switcher & Cosmic Splash Screen
+- Added `ThemeStudioScreen` App Name editor & 5 Android `<activity-alias>` launcher icon presets (`RoyalPixel 36`, `Royal Roy 36`, `Dream Pixel`, `RoyalDream OS`, `RoyPixel Pro`).
+- Built animated `FuturisticSplashScreen` (`CustomPainter` orbiting particles + pulsing Nova Star).
+
+### `v2.0.0 (Build 28)` — 20 Themes, Google Calendar Access, File Origin, Call History Archive & In-App Players
+- Built `ThemeManager` & `AppTheme` with 20 dark color presets, font size slider (`85%–130%`), and 5 font families.
+- Added `FileDetailsScreen` (origin detection, linked companion `.srt`/folder files, inline preview, "Go to File Folder Location").
+- Added `ContactsDialerScreen` call history archival (`archived_call_logs_v1`) preserving deleted call records with Start/End time, Date, and Duration.
+- Added Google Calendar interactive permission prompt and event/birthday loading per selected day.
+- Removed server-dependent/non-working features so app runs 100% offline.
+
+### `v1.0.0 (Build 24)` — OmniOS Mobile Foundation
+- Unified 4-tab `OmniOsShell` (`Home`, `Files & Media`, `Schedule`, `System`), `TrashBinScreen`, Permissions Audit banner, `VideoPlayerScreen`, `MediaCameraScreen`, `FileDocReaderScreen`, and Android Home Widget.
+
+---
+
+# Legacy macOS Desktop Edition History (`Doremi AI`)
+
+The section below preserves changelog notes from the earlier macOS desktop companion (`v3.x`).
+
+## 📌 Legacy Archive: `v3.5.2` (Build: *High-Contrast Cyber-Glass UI Dashboard & Zero-Blend Visibility Engine*)
 * **Release Date:** October 13, 2026
 * **Status:** Active & Production Running
 

@@ -8,6 +8,7 @@ import 'package:xml/xml.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/common_ui.dart';
 import 'file_details_screen.dart';
+import 'image_viewer_screen.dart';
 
 class FileDocReaderScreen extends StatefulWidget {
   final String initialMode; // 'all', 'pdf', 'doc', 'ppt', 'zip'
@@ -54,8 +55,33 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
   // Scanned files list
   List<Map<String, dynamic>> _scannedFiles = [];
   bool _scanning = false;
+  String _sortOrder = 'date_desc'; // date_desc, date_asc, name_asc, size_desc
 
   static const _formats = ['All', 'PDF', 'DOC', 'PPT', 'ZIP', 'TXT/CSV', 'Other'];
+
+  List<Map<String, dynamic>> _applySort(List<Map<String, dynamic>> list) {
+    final copy = List<Map<String, dynamic>>.from(list);
+    copy.sort((a, b) {
+      if (_sortOrder == 'date_desc') {
+        return ((b['modified'] as num?) ?? 0).compareTo((a['modified'] as num?) ?? 0);
+      } else if (_sortOrder == 'date_asc') {
+        return ((a['modified'] as num?) ?? 0).compareTo((b['modified'] as num?) ?? 0);
+      } else if (_sortOrder == 'size_desc') {
+        return ((b['size'] as num?) ?? 0).compareTo((a['size'] as num?) ?? 0);
+      }
+      return (a['name'] as String)
+          .toLowerCase()
+          .compareTo((b['name'] as String).toLowerCase());
+    });
+    return copy;
+  }
+
+  String _fmtDateMs(dynamic ms) {
+    final n = (ms is num) ? ms.toInt() : 0;
+    if (n <= 0) return '';
+    final dt = DateTime.fromMillisecondsSinceEpoch(n);
+    return '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year}';
+  }
 
   String _formatBucket(String name) {
     final l = name.toLowerCase();
@@ -115,6 +141,21 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
     });
 
     final lower = name.toLowerCase();
+    if (lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.webp') ||
+        lower.endsWith('.gif')) {
+      setState(() => _loading = false);
+      if (mounted) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => ImageViewerScreen(imagePath: path),
+          ),
+        );
+      }
+      return;
+    }
     try {
       if (lower.endsWith('.pdf')) {
         _fileType = 'pdf';
@@ -369,7 +410,7 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                                       );
                                     }),
                                   ),
-                                  TabBar(
+                                    TabBar(
                                     isScrollable: true,
                                     tabs: _formats.map((fmt) {
                                       final count = fmt == 'All'
@@ -382,16 +423,48 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                                       return Tab(text: '$fmt ($count)');
                                     }).toList(),
                                   ),
+                                  SizedBox(
+                                    height: 38,
+                                    child: ListView(
+                                      scrollDirection: Axis.horizontal,
+                                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                                      children: [
+                                        ChoiceChip(
+                                          label: const Text('Date ↓ Newest', style: TextStyle(fontSize: 11)),
+                                          selected: _sortOrder == 'date_desc',
+                                          onSelected: (_) => setState(() => _sortOrder = 'date_desc'),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        ChoiceChip(
+                                          label: const Text('Date ↑ Oldest', style: TextStyle(fontSize: 11)),
+                                          selected: _sortOrder == 'date_asc',
+                                          onSelected: (_) => setState(() => _sortOrder = 'date_asc'),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        ChoiceChip(
+                                          label: const Text('Name A→Z', style: TextStyle(fontSize: 11)),
+                                          selected: _sortOrder == 'name_asc',
+                                          onSelected: (_) => setState(() => _sortOrder = 'name_asc'),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        ChoiceChip(
+                                          label: const Text('Size ↓', style: TextStyle(fontSize: 11)),
+                                          selected: _sortOrder == 'size_desc',
+                                          onSelected: (_) => setState(() => _sortOrder = 'size_desc'),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                   Expanded(
                                     child: TabBarView(
                                       children: _formats.map((fmt) {
-                                        final visible = fmt == 'All'
+                                        final visible = _applySort(fmt == 'All'
                                             ? _scannedFiles
                                             : _scannedFiles
                                                 .where((f) =>
                                                     _formatBucket(f['name'] as String) ==
                                                     fmt)
-                                                .toList();
+                                                .toList());
                                         if (visible.isEmpty) {
                                           return Center(
                                             child: Text('No $fmt files found',
@@ -408,6 +481,7 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                                             final sizeKb =
                                                 ((f['size'] as num) / 1024)
                                                     .toStringAsFixed(1);
+                                            final dateStr = _fmtDateMs(f['modified']);
                                             return ListTile(
                                               leading: Icon(
                                                 name.toLowerCase().endsWith('.zip')
@@ -422,7 +496,8 @@ class _FileDocReaderScreenState extends State<FileDocReaderScreen> {
                                               title: Text(name,
                                                   maxLines: 1,
                                                   overflow: TextOverflow.ellipsis),
-                                              subtitle: Text('$sizeKb KB • $path',
+                                              subtitle: Text(
+                                                  '${dateStr.isNotEmpty ? '$dateStr • ' : ''}$sizeKb KB • $path',
                                                   maxLines: 1,
                                                   overflow: TextOverflow.ellipsis,
                                                   style: const TextStyle(

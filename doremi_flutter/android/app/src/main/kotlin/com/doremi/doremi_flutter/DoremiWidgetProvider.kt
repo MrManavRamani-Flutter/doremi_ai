@@ -46,8 +46,16 @@ class DoremiWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int,
             statusText: String
         ) {
+            val prefs = context.getSharedPreferences("widget_prefs", Context.MODE_PRIVATE)
+            val bgColor = prefs.getInt("bg_color", 0xFF181826.toInt())
+            val accentColor = prefs.getInt("accent_color", 0xFF10B981.toInt())
+            val customTitle = prefs.getString("title", "RoyalPixel 36") ?: "RoyalPixel 36"
+
             val views = RemoteViews(context.packageName, R.layout.doremi_widget)
+            views.setInt(R.id.widget_root, "setBackgroundColor", bgColor)
+            views.setTextViewText(R.id.widget_title, customTitle)
             views.setTextViewText(R.id.widget_status, statusText)
+            views.setTextColor(R.id.widget_status, accentColor)
 
             views.setOnClickPendingIntent(R.id.btn_speak, createActivityIntent(context, "speak", 101))
             views.setOnClickPendingIntent(R.id.btn_battery, createBroadcastIntent(context, ACTION_BATTERY, 102))

@@ -45,6 +45,7 @@ class _OmniOsAppState extends State<OmniOsApp> {
       theme: AppTheme.buildTheme(
         _themeMgr.current,
         fontFamily: _themeMgr.fontFamily,
+        cardRadius: _themeMgr.cardRadius,
       ),
       themeAnimationDuration: const Duration(milliseconds: 350),
       themeAnimationCurve: Curves.easeInOut,
