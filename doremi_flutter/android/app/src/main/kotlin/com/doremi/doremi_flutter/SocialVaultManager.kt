@@ -1,29 +1,23 @@
 package com.doremi.doremi_flutter
 
 import android.content.Context
-import android.media.MediaMetadataRetriever
-import android.os.Build
-import android.os.Environment
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedInputStream
-import java.io.BufferedOutputStream
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Permanent local vault for Telegram and Snapchat media (videos, images, GIFs,
- * stickers, audio & documents). Preserves copies inside app-private storage even
- * after deletion from Telegram/Snapchat until explicitly deleted by the user.
+ * Permanent local vault for Telegram and Snapchat media with:
+ * - Separate sync targeting ("telegram", "snapchat", or null for both)
+ * - Exact per-app SHA-256 deduplication (no duplicate copies across Xender/Instagram/DCIM)
+ * - 30-day recoverable soft-delete Trash bin
+ * - Deep scan for scattered `Snapchat-*` files across accessible storage
  */
 class SocialVaultManager(private val context: Context) {
 
     data class SourceSpec(
         val id: String,
-        val app: String, // "telegram" | "snapchat"
+        val app: String,
         val label: String,
         val path: String,
         val vaultPrefix: String
@@ -32,20 +26,17 @@ class SocialVaultManager(private val context: Context) {
     companion object {
         private const val INDEX_FILE_NAME = "vault_index.json"
         private const val FILES_DIR_NAME = "files"
+        private const val TRASH_DIR_NAME = "trash"
         private const val TEMP_DIR_NAME = ".tmp_copy"
-
-        private val SNIFFABLE_EXTS = setOf("", "tmp", "thumb", "stickerthumb", "cache", "bin")
-        private val VIDEO_EXTS = setOf("mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v", "flv", "ts", "wmv")
+        private const val DEEP_SNAP_ROOT = "/storage/emulated/0"
 
         val KNOWN_SOURCES = listOf(
-            // Verified Telegram paths (incl. OPPO Android 15 paths)
             SourceSpec("tg_media", "telegram", "Telegram (Android/media)", "/storage/emulated/0/Android/media/org.telegram.messenger/Telegram", "telegram/android_media"),
             SourceSpec("tg_pictures", "telegram", "Telegram Pictures", "/storage/emulated/0/Pictures/Telegram", "telegram/pictures"),
             SourceSpec("tg_movies", "telegram", "Telegram Movies", "/storage/emulated/0/Movies/Telegram", "telegram/movies"),
             SourceSpec("tg_download", "telegram", "Telegram Downloads", "/storage/emulated/0/Download/Telegram", "telegram/downloads"),
             SourceSpec("tg_music", "telegram", "Telegram Music", "/storage/emulated/0/Music/Telegram", "telegram/music"),
             SourceSpec("tg_legacy", "telegram", "Telegram (Legacy)", "/storage/emulated/0/Telegram", "telegram/legacy"),
-            // Verified Snapchat paths (incl. OPPO Android 15 + Xender backup folder!)
             SourceSpec("snap_dcim", "snapchat", "Snapchat (DCIM)", "/storage/emulated/0/DCIM/Snapchat", "snapchat/dcim"),
             SourceSpec("snap_xender", "snapchat", "Snapchat (Xender Backup)", "/storage/emulated/0/Xender/folder/Snapchat", "snapchat/xender"),
             SourceSpec("snap_pictures", "snapchat", "Snapchat Pictures", "/storage/emulated/0/Pictures/Snapchat", "snapchat/pictures"),
@@ -54,14 +45,13 @@ class SocialVaultManager(private val context: Context) {
             SourceSpec("snap_legacy", "snapchat", "Snapchat (Root)", "/storage/emulated/0/Snapchat", "snapchat/root"),
             SourceSpec("snap_download", "snapchat", "Snapchat Downloads", "/storage/emulated/0/Download/Snapchat", "snapchat/downloads")
         )
-
-        private const val DEEP_SNAP_ROOT = "/storage/emulated/0"
     }
 
     private val lock = Any()
     private val isSyncing = AtomicBoolean(false)
     private val cancelRequested = AtomicBoolean(false)
 
+    @Volatile private var syncingApp: String = ""
     @Volatile private var scannedCount = 0
     @Volatile private var copiedCount = 0
     @Volatile private var skippedCount = 0
@@ -69,77 +59,29 @@ class SocialVaultManager(private val context: Context) {
     @Volatile private var copiedBytes = 0L
     @Volatile private var currentFolder = ""
     @Volatile private var lastError = ""
-    @Volatile private var lastSyncFinishedMs = 0L
+    @Volatile private var tgLastSyncMs = 0L
+    @Volatile private var snapLastSyncMs = 0L
 
-    private fun vaultRoot(): File {
-        val base = File(context.filesDir.parentFile ?: context.filesDir, "app_flutter")
-        val dir = File(base, "social_vault")
-        if (!dir.exists()) dir.mkdirs()
-        return dir
-    }
-
-    private fun filesRoot(): File {
-        val dir = File(vaultRoot(), FILES_DIR_NAME)
-        if (!dir.exists()) dir.mkdirs()
-        return dir
-    }
-
-    private fun tempRoot(): File {
-        val dir = File(vaultRoot(), TEMP_DIR_NAME)
-        if (!dir.exists()) dir.mkdirs()
-        return dir
-    }
-
+    private fun vaultRoot(): File = File(VaultStorageHelper.appFlutterDir(context), "social_vault").also { if (!it.exists()) it.mkdirs() }
+    private fun filesRoot(): File = File(vaultRoot(), FILES_DIR_NAME).also { if (!it.exists()) it.mkdirs() }
+    private fun trashRoot(): File = File(vaultRoot(), TRASH_DIR_NAME).also { if (!it.exists()) it.mkdirs() }
+    private fun tempRoot(): File = File(vaultRoot(), TEMP_DIR_NAME).also { if (!it.exists()) it.mkdirs() }
     private fun indexFile(): File = File(vaultRoot(), INDEX_FILE_NAME)
-
-    fun hasAllFilesPermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            true
-        }
-    }
 
     fun getVaultRootPath(): String = vaultRoot().absolutePath
 
-    fun detectSourcePaths(): Map<String, Any> {
-        val list = ArrayList<Map<String, Any>>()
-        for (src in KNOWN_SOURCES) {
-            val dir = File(src.path)
-            val exists = try { dir.exists() && dir.isDirectory } catch (_: Exception) { false }
-            val readable = try { exists && dir.listFiles() != null } catch (_: Exception) { false }
-            val directCount = if (readable) {
-                try { dir.listFiles()?.count { !it.name.startsWith(".trashed-") && !(it.name.equals(".nomedia", true) && it.length() == 0L) } ?: 0 } catch (_: Exception) { 0 }
-            } else 0
-            list.add(
-                mapOf(
-                    "id" to src.id,
-                    "app" to src.app,
-                    "label" to src.label,
-                    "path" to src.path,
-                    "exists" to exists,
-                    "readable" to readable,
-                    "itemCount" to directCount
-                )
-            )
-        }
-        return mapOf(
-            "hasAllFiles" to hasAllFilesPermission(),
-            "vaultPath" to vaultRoot().absolutePath,
-            "sources" to list
-        )
-    }
-
     private data class LoadedIndex(
         val items: LinkedHashMap<String, JSONObject>,
+        val trash: LinkedHashMap<String, JSONObject>,
         val tombstones: JSONArray
     )
 
     private fun loadIndexLocked(): LoadedIndex {
         val items = LinkedHashMap<String, JSONObject>()
+        val trash = LinkedHashMap<String, JSONObject>()
         var tombstones = JSONArray()
         val file = indexFile()
-        if (!file.exists()) return LoadedIndex(items, tombstones)
+        if (!file.exists()) return LoadedIndex(items, trash, tombstones)
         try {
             val obj = JSONObject(file.readText(Charsets.UTF_8))
             val arr = obj.optJSONArray("items") ?: JSONArray()
@@ -148,19 +90,32 @@ class SocialVaultManager(private val context: Context) {
                 val id = it.optString("id")
                 if (id.isNotEmpty()) items[id] = it
             }
+            val tArr = obj.optJSONArray("trash") ?: JSONArray()
+            for (i in 0 until tArr.length()) {
+                val it = tArr.optJSONObject(i) ?: continue
+                val id = it.optString("id")
+                if (id.isNotEmpty()) trash[id] = it
+            }
             tombstones = obj.optJSONArray("tombstones") ?: JSONArray()
+            tgLastSyncMs = maxOf(tgLastSyncMs, obj.optLong("tgLastSyncMs", 0L))
+            snapLastSyncMs = maxOf(snapLastSyncMs, obj.optLong("snapLastSyncMs", 0L))
         } catch (_: Exception) {}
-        return LoadedIndex(items, tombstones)
+        return LoadedIndex(items, trash, tombstones)
     }
 
-    private fun saveIndexLocked(index: LoadedIndex) {
+    private fun saveIndexLocked(idx: LoadedIndex) {
         val root = JSONObject()
-        root.put("version", 1)
+        root.put("version", 2)
         root.put("updatedAtMs", System.currentTimeMillis())
+        root.put("tgLastSyncMs", tgLastSyncMs)
+        root.put("snapLastSyncMs", snapLastSyncMs)
         val arr = JSONArray()
-        for (v in index.items.values) arr.put(v)
+        for (v in idx.items.values) arr.put(v)
         root.put("items", arr)
-        root.put("tombstones", index.tombstones)
+        val tArr = JSONArray()
+        for (v in idx.trash.values) tArr.put(v)
+        root.put("trash", tArr)
+        root.put("tombstones", idx.tombstones)
 
         val target = indexFile()
         val tmp = File(vaultRoot(), "$INDEX_FILE_NAME.tmp")
@@ -171,137 +126,97 @@ class SocialVaultManager(private val context: Context) {
         }
     }
 
-    private fun detectRealExtension(file: File): String? {
-        return try {
-            val header = ByteArray(16)
-            val read = FileInputStream(file).use { it.read(header) }
-            if (read < 4) return null
-            val b0 = header[0].toInt() and 0xFF
-            val b1 = header[1].toInt() and 0xFF
-            val b2 = header[2].toInt() and 0xFF
-            val b3 = header[3].toInt() and 0xFF
-            when {
-                b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF -> "jpg"
-                b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47 -> "png"
-                read >= 12 &&
-                    b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46 &&
-                    header[8].toInt() == 0x57 && header[9].toInt() == 0x45 &&
-                    header[10].toInt() == 0x42 && header[11].toInt() == 0x50 -> "webp"
-                b0 == 0x47 && b1 == 0x49 && b2 == 0x46 && b3 == 0x38 -> "gif"
-                read >= 12 &&
-                    header[4].toInt() == 0x66 && header[5].toInt() == 0x74 &&
-                    header[6].toInt() == 0x79 && header[7].toInt() == 0x70 -> {
-                    val brand = String(header, 8, 4, Charsets.US_ASCII).lowercase()
-                    when (brand) {
-                        "heic", "heix", "hevc", "hevx", "mif1", "msf1" -> "heic"
-                        "avif", "avis" -> "avif"
-                        "m4a ", "m4b " -> "m4a"
-                        else -> inspectFtypContainer(file)
-                    }
+    private fun purgeExpiredTrashLocked(idx: LoadedIndex): Boolean {
+        val cutoff = System.currentTimeMillis() - VaultStorageHelper.TRASH_RETENTION_MS
+        val expired = ArrayList<String>()
+        for ((id, obj) in idx.trash) {
+            if (obj.optLong("deletedAtMs", 0L) < cutoff) {
+                val f = File(obj.optString("trashPath"))
+                if (f.exists()) f.delete()
+                expired.add(id)
+            }
+        }
+        for (id in expired) idx.trash.remove(id)
+        return expired.isNotEmpty()
+    }
+
+    private fun dedupeByAppHashLocked(idx: LoadedIndex): Boolean {
+        val kept = HashSet<String>()
+        val dupes = ArrayList<String>()
+        for ((id, obj) in idx.items) {
+            val sha = obj.optString("sha256")
+            if (sha.isEmpty()) continue
+            val appKey = "${obj.optString("app")}::$sha"
+            if (!kept.add(appKey)) {
+                val vFile = File(obj.optString("vaultPath"))
+                if (vFile.exists()) {
+                    vFile.delete()
+                    VaultStorageHelper.cleanupEmptyParents(vFile.parentFile, filesRoot())
                 }
-                b0 == 0x4F && b1 == 0x67 && b2 == 0x67 && b3 == 0x53 -> "ogg"
-                b0 == 0x25 && b1 == 0x50 && b2 == 0x44 && b3 == 0x46 -> "pdf"
-                b0 == 0x50 && b1 == 0x4B && b2 == 0x03 && b3 == 0x04 -> "zip"
-                (b0 == 0x49 && b1 == 0x44 && b2 == 0x33) ||
-                    (b0 == 0xFF && (b1 == 0xFB || b1 == 0xF3 || b1 == 0xF2)) -> "mp3"
-                else -> null
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun inspectFtypContainer(file: File): String? {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(file.absolutePath)
-            val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
-            val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
-            when {
-                hasVideo.equals("yes", ignoreCase = true) -> "mp4"
-                hasAudio.equals("yes", ignoreCase = true) -> "m4a"
-                else -> null
-            }
-        } catch (_: Exception) {
-            null
-        } finally {
-            try { retriever.release() } catch (_: Exception) {}
-        }
-    }
-
-    private fun sanitizeSegment(raw: String): String {
-        val cleaned = raw.replace(Regex("[\\\\:*?\"<>|]"), "_")
-        return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") "_" else cleaned
-    }
-
-    private fun uniqueDestination(relPath: String, shortHash: String): File {
-        val fRoot = filesRoot()
-        val candidate = File(fRoot, relPath)
-        if (!candidate.exists()) return candidate
-        val parent = candidate.parentFile ?: fRoot
-        val name = candidate.name
-        val dot = name.lastIndexOf('.')
-        val stem = if (dot > 0) name.substring(0, dot) else name
-        val ext = if (dot > 0) name.substring(dot) else ""
-        var versioned = File(parent, "${stem}_$shortHash$ext")
-        var counter = 2
-        while (versioned.exists()) {
-            versioned = File(parent, "${stem}_${shortHash}_$counter$ext")
-            counter++
-        }
-        return versioned
-    }
-
-    private fun copyAndHash(src: File, dst: File): String {
-        dst.parentFile?.mkdirs()
-        val digest = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(64 * 1024)
-        BufferedInputStream(FileInputStream(src), 64 * 1024).use { input ->
-            BufferedOutputStream(FileOutputStream(dst), 64 * 1024).use { output ->
-                while (true) {
-                    if (cancelRequested.get()) throw InterruptedException("Sync cancelled")
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    digest.update(buffer, 0, read)
-                    output.write(buffer, 0, read)
-                }
-                output.flush()
+                dupes.add(id)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        for (id in dupes) idx.items.remove(id)
+        return dupes.isNotEmpty()
+    }
+
+    fun detectSourcePaths(): Map<String, Any> {
+        val list = KNOWN_SOURCES.map { src ->
+            val dir = File(src.path)
+            val exists = try { dir.exists() && dir.isDirectory } catch (_: Exception) { false }
+            val readable = try { exists && dir.listFiles() != null } catch (_: Exception) { false }
+            val count = if (readable) {
+                try { dir.listFiles()?.count { !it.name.startsWith(".trashed-") && !(it.name.equals(".nomedia", true) && it.length() == 0L) } ?: 0 } catch (_: Exception) { 0 }
+            } else 0
+            mapOf(
+                "id" to src.id,
+                "app" to src.app,
+                "label" to src.label,
+                "path" to src.path,
+                "exists" to exists,
+                "readable" to readable,
+                "itemCount" to count
+            )
+        }
+        return mapOf(
+            "hasAllFiles" to VaultStorageHelper.hasAllFilesPermission(),
+            "vaultPath" to vaultRoot().absolutePath,
+            "sources" to list
+        )
     }
 
     fun getVaultStatus(): Map<String, Any> {
         val stats = synchronized(lock) {
             val idx = loadIndexLocked()
-            var totalBytes = 0L
-            var removedCount = 0
-            var existingItems = 0
-            var tgCount = 0
-            var snapCount = 0
+            if (purgeExpiredTrashLocked(idx)) saveIndexLocked(idx)
+            var totalBytes = 0L; var removed = 0; var existing = 0; var tgCount = 0; var snapCount = 0
+            var tgTrash = 0; var snapTrash = 0
             for (obj in idx.items.values) {
-                val vPath = obj.optString("vaultPath")
-                if (vPath.isEmpty() || !File(vPath).exists()) continue
-                existingItems++
-                totalBytes += obj.optLong("size", 0L)
-                if (!obj.optBoolean("sourceExists", true)) removedCount++
-                when (obj.optString("app")) {
-                    "telegram" -> tgCount++
-                    "snapchat" -> snapCount++
-                }
+                val vp = obj.optString("vaultPath")
+                if (vp.isEmpty() || !File(vp).exists()) continue
+                existing++; totalBytes += obj.optLong("size", 0L)
+                if (!obj.optBoolean("sourceExists", true)) removed++
+                if (obj.optString("app") == "snapchat") snapCount++ else tgCount++
             }
-            arrayOf<Any>(existingItems, totalBytes, removedCount, tgCount, snapCount, idx.tombstones.length())
+            for (obj in idx.trash.values) {
+                if (obj.optString("app") == "snapchat") snapTrash++ else tgTrash++
+            }
+            mapOf(
+                "totalItems" to existing,
+                "totalBytes" to totalBytes,
+                "removedCount" to removed,
+                "telegramCount" to tgCount,
+                "snapchatCount" to snapCount,
+                "telegramTrashCount" to tgTrash,
+                "snapchatTrashCount" to snapTrash,
+                "tombstoneCount" to idx.tombstones.length()
+            )
         }
-        return mapOf(
+        return stats + mapOf(
             "isSyncing" to isSyncing.get(),
-            "hasAllFiles" to hasAllFilesPermission(),
+            "syncingApp" to syncingApp,
+            "hasAllFiles" to VaultStorageHelper.hasAllFilesPermission(),
             "vaultPath" to vaultRoot().absolutePath,
-            "totalItems" to stats[0],
-            "totalBytes" to stats[1],
-            "removedCount" to stats[2],
-            "telegramCount" to stats[3],
-            "snapchatCount" to stats[4],
-            "tombstoneCount" to stats[5],
             "scanned" to scannedCount,
             "copied" to copiedCount,
             "skipped" to skippedCount,
@@ -309,77 +224,48 @@ class SocialVaultManager(private val context: Context) {
             "copiedBytes" to copiedBytes,
             "currentFolder" to currentFolder,
             "lastError" to lastError,
-            "lastSyncFinishedMs" to lastSyncFinishedMs
+            "tgLastSyncMs" to tgLastSyncMs,
+            "snapLastSyncMs" to snapLastSyncMs,
+            "lastSyncFinishedMs" to maxOf(tgLastSyncMs, snapLastSyncMs)
         )
     }
 
     fun listVaultItems(): Map<String, Any> {
         return synchronized(lock) {
             val idx = loadIndexLocked()
+            var dirty = purgeExpiredTrashLocked(idx) or dedupeByAppHashLocked(idx)
             val out = ArrayList<Map<String, Any>>(idx.items.size)
-            var totalBytes = 0L
-            var removedCount = 0
-            var dirty = false
+            var totalBytes = 0L; var removed = 0
             val toRemove = ArrayList<String>()
-
             for ((id, obj) in idx.items) {
-                val vPath = obj.optString("vaultPath")
-                val vFile = File(vPath)
-                if (vPath.isEmpty() || !vFile.exists()) {
-                    toRemove.add(id)
-                    dirty = true
-                    continue
+                val vp = obj.optString("vaultPath")
+                val vf = File(vp)
+                if (vp.isEmpty() || !vf.exists()) {
+                    toRemove.add(id); dirty = true; continue
                 }
                 var ext = obj.optString("ext").lowercase()
                 val rawExt = obj.optString("rawExt", ext).lowercase()
                 var detected = obj.optBoolean("detectedFromMagic", false)
-                if (!detected && SNIFFABLE_EXTS.contains(ext)) {
-                    val sniffed = detectRealExtension(vFile)
+                if (!detected && VaultStorageHelper.SNIFFABLE_EXTS.contains(ext)) {
+                    val sniffed = VaultStorageHelper.detectRealExtension(vf)
                     if (sniffed != null) {
-                        ext = sniffed
-                        detected = true
-                        obj.put("ext", sniffed)
-                        obj.put("detectedFromMagic", true)
-                        dirty = true
+                        ext = sniffed; detected = true
+                        obj.put("ext", sniffed); obj.put("detectedFromMagic", true); dirty = true
                     }
-                } else if (detected && VIDEO_EXTS.contains(ext)) {
-                    val verified = detectRealExtension(vFile)
+                } else if (detected && VaultStorageHelper.VIDEO_EXTS.contains(ext)) {
+                    val verified = VaultStorageHelper.detectRealExtension(vf)
                     if (verified == null) {
-                        ext = rawExt
-                        detected = false
-                        obj.put("ext", rawExt)
-                        obj.put("detectedFromMagic", false)
-                        dirty = true
+                        ext = rawExt; detected = false
+                        obj.put("ext", rawExt); obj.put("detectedFromMagic", false); dirty = true
                     } else if (verified != ext) {
-                        ext = verified
-                        obj.put("ext", verified)
-                        dirty = true
+                        ext = verified; obj.put("ext", verified); dirty = true
                     }
                 }
-                val size = obj.optLong("size", vFile.length())
+                val size = obj.optLong("size", vf.length())
                 val srcExists = obj.optBoolean("sourceExists", true)
                 totalBytes += size
-                if (!srcExists) removedCount++
-                out.add(
-                    mapOf(
-                        "id" to id,
-                        "app" to obj.optString("app", "telegram"),
-                        "name" to obj.optString("name", vFile.name),
-                        "originalName" to obj.optString("originalName", vFile.name),
-                        "relativePath" to obj.optString("relativePath"),
-                        "sourceRoot" to obj.optString("sourceRoot"),
-                        "sourceLabel" to obj.optString("sourceLabel"),
-                        "vaultPath" to vPath,
-                        "ext" to ext,
-                        "rawExt" to rawExt,
-                        "detectedFromMagic" to detected,
-                        "size" to size,
-                        "sourceModifiedMs" to obj.optLong("sourceModifiedMs", 0L),
-                        "savedAtMs" to obj.optLong("savedAtMs", 0L),
-                        "sha256" to obj.optString("sha256"),
-                        "sourceExists" to srcExists
-                    )
-                )
+                if (!srcExists) removed++
+                out.add(itemToMap(id, obj, vf, ext, rawExt, detected, size, srcExists))
             }
             if (dirty) {
                 for (id in toRemove) idx.items.remove(id)
@@ -389,12 +275,36 @@ class SocialVaultManager(private val context: Context) {
                 "vaultPath" to vaultRoot().absolutePath,
                 "totalItems" to out.size,
                 "totalBytes" to totalBytes,
-                "removedCount" to removedCount,
+                "removedCount" to removed,
                 "tombstoneCount" to idx.tombstones.length(),
+                "tgLastSyncMs" to tgLastSyncMs,
+                "snapLastSyncMs" to snapLastSyncMs,
                 "items" to out
             )
         }
     }
+
+    private fun itemToMap(
+        id: String, obj: JSONObject, vf: File, ext: String,
+        rawExt: String, detected: Boolean, size: Long, srcExists: Boolean
+    ): Map<String, Any> = mapOf(
+        "id" to id,
+        "app" to obj.optString("app", "telegram"),
+        "name" to obj.optString("name", vf.name),
+        "originalName" to obj.optString("originalName", vf.name),
+        "relativePath" to obj.optString("relativePath"),
+        "sourceRoot" to obj.optString("sourceRoot"),
+        "sourceLabel" to obj.optString("sourceLabel"),
+        "vaultPath" to obj.optString("vaultPath"),
+        "ext" to ext,
+        "rawExt" to rawExt,
+        "detectedFromMagic" to detected,
+        "size" to size,
+        "sourceModifiedMs" to obj.optLong("sourceModifiedMs", 0L),
+        "savedAtMs" to obj.optLong("savedAtMs", 0L),
+        "sha256" to obj.optString("sha256"),
+        "sourceExists" to srcExists
+    )
 
     fun cancelSync(): Boolean {
         if (!isSyncing.get()) return false
@@ -402,53 +312,42 @@ class SocialVaultManager(private val context: Context) {
         return true
     }
 
-    fun startSync(): Map<String, Any> {
-        if (!hasAllFilesPermission()) {
+    /** targetApp: "telegram", "snapchat", or null to sync both */
+    fun startSync(targetApp: String? = null): Map<String, Any> {
+        if (!VaultStorageHelper.hasAllFilesPermission()) {
             return mapOf("started" to false, "error" to "all_files_required")
         }
         if (!isSyncing.compareAndSet(false, true)) {
             return mapOf("started" to false, "error" to "already_syncing")
         }
 
+        val syncTg = targetApp == null || targetApp == "telegram"
+        val syncSnap = targetApp == null || targetApp == "snapchat"
+        syncingApp = targetApp ?: "all"
         cancelRequested.set(false)
-        scannedCount = 0
-        copiedCount = 0
-        skippedCount = 0
-        failedCount = 0
-        copiedBytes = 0L
-        currentFolder = ""
-        lastError = ""
+        scannedCount = 0; copiedCount = 0; skippedCount = 0; failedCount = 0
+        copiedBytes = 0L; currentFolder = ""; lastError = ""
 
         Thread {
             try {
                 try { tempRoot().listFiles()?.forEach { it.delete() } } catch (_: Exception) {}
                 val idx = synchronized(lock) { loadIndexLocked() }
-
-                val byHashKey = HashMap<String, JSONObject>()
+                val byAppHash = HashMap<String, JSONObject>()
                 val byFastKey = HashMap<String, JSONObject>()
                 val tombHash = HashSet<String>()
                 val tombFast = HashSet<String>()
 
                 for (obj in idx.items.values) {
-                    val vPath = obj.optString("vaultPath")
-                    if (vPath.isEmpty() || !File(vPath).exists()) continue
-                    val sr = obj.optString("sourceRoot")
-                    val rp = obj.optString("relativePath")
+                    if (!File(obj.optString("vaultPath")).exists()) continue
                     val sha = obj.optString("sha256")
-                    val sz = obj.optLong("size", -1L)
-                    val mod = obj.optLong("sourceModifiedMs", -1L)
-                    if (sha.isNotEmpty()) byHashKey["$sr::$rp::$sha"] = obj
-                    byFastKey["$sr::$rp::$sz::$mod"] = obj
+                    if (sha.isNotEmpty()) byAppHash["${obj.optString("app")}::$sha"] = obj
+                    byFastKey["${obj.optString("sourceRoot")}::${obj.optString("relativePath")}::${obj.optLong("size", -1L)}::${obj.optLong("sourceModifiedMs", -1L)}"] = obj
                 }
                 for (i in 0 until idx.tombstones.length()) {
                     val t = idx.tombstones.optJSONObject(i) ?: continue
-                    val sr = t.optString("sourceRoot")
-                    val rp = t.optString("relativePath")
                     val sha = t.optString("sha256")
-                    val sz = t.optLong("size", -1L)
-                    val mod = t.optLong("sourceModifiedMs", -1L)
-                    if (sha.isNotEmpty()) tombHash.add("$sr::$rp::$sha")
-                    tombFast.add("$sr::$rp::$sz::$mod")
+                    if (sha.isNotEmpty()) tombHash.add("${t.optString("app")}::$sha")
+                    tombFast.add("${t.optString("sourceRoot")}::${t.optString("relativePath")}::${t.optLong("size", -1L)}::${t.optLong("sourceModifiedMs", -1L)}")
                 }
 
                 val scannedRoots = HashSet<String>()
@@ -462,278 +361,131 @@ class SocialVaultManager(private val context: Context) {
                     }
                 }
 
+                fun ingestFile(child: File, app: String, srcRoot: String, label: String, prefixSegs: List<String>, rawRel: String) {
+                    val fSize = child.length()
+                    if (fSize <= 0L) return
+                    val fMod = child.lastModified()
+                    scannedCount++
+                    val fastKey = "$srcRoot::$rawRel::$fSize::$fMod"
+                    if (tombFast.contains(fastKey)) { skippedCount++; return }
+                    byFastKey[fastKey]?.let { existing ->
+                        seenIds.add(existing.optString("id"))
+                        if (!existing.optBoolean("sourceExists", true)) {
+                            existing.put("sourceExists", true); pendingDirty++
+                        }
+                        skippedCount++; flushIfNeeded(); return
+                    }
+
+                    val tmpFile = File(tempRoot(), "copy_${System.nanoTime()}.part")
+                    val sha256 = VaultStorageHelper.copyAndHash(child, tmpFile, cancelRequested)
+                    val appHashKey = "$app::$sha256"
+                    if (tombHash.contains(appHashKey)) {
+                        tmpFile.delete(); tombFast.add(fastKey); skippedCount++; return
+                    }
+                    // Exact per-app deduplication: same bytes in Xender + Instagram stored ONCE!
+                    byAppHash[appHashKey]?.let { existing ->
+                        tmpFile.delete()
+                        seenIds.add(existing.optString("id"))
+                        existing.put("sourceExists", true)
+                        byFastKey[fastKey] = existing
+                        skippedCount++; pendingDirty++; flushIfNeeded(); return
+                    }
+
+                    val rawExt = child.extension.lowercase()
+                    val sniffed = if (VaultStorageHelper.SNIFFABLE_EXTS.contains(rawExt)) VaultStorageHelper.detectRealExtension(tmpFile) else null
+                    val effectiveExt = sniffed ?: rawExt
+                    val detected = sniffed != null
+
+                    val segs = (if (detected) "$rawRel.$sniffed" else rawRel)
+                        .split('/').filter { it.isNotEmpty() }.map { VaultStorageHelper.sanitizeSegment(it) }
+                    val dstFile = VaultStorageHelper.uniqueDestination(filesRoot(), (prefixSegs + segs).joinToString("/"), sha256.take(8))
+                    VaultStorageHelper.moveFileSafely(tmpFile, dstFile)
+
+                    val baseId = "${app}_${sha256.take(14)}_${rawRel.hashCode().toUInt().toString(16)}"
+                    var finalId = baseId; var n = 2
+                    while (idx.items.containsKey(finalId)) { finalId = "${baseId}_$n"; n++ }
+
+                    val entry = JSONObject().apply {
+                        put("id", finalId); put("app", app); put("name", dstFile.name)
+                        put("originalName", child.name); put("relativePath", rawRel)
+                        put("sourceRoot", srcRoot); put("sourceLabel", label)
+                        put("vaultPath", dstFile.absolutePath); put("ext", effectiveExt)
+                        put("rawExt", rawExt); put("detectedFromMagic", detected)
+                        put("size", dstFile.length()); put("sourceModifiedMs", fMod)
+                        put("savedAtMs", System.currentTimeMillis()); put("sha256", sha256)
+                        put("sourceExists", true)
+                    }
+                    idx.items[finalId] = entry
+                    byAppHash[appHashKey] = entry
+                    byFastKey[fastKey] = entry
+                    seenIds.add(finalId)
+                    copiedCount++; copiedBytes += dstFile.length(); pendingDirty++
+                    flushIfNeeded()
+                }
+
+                // 1. Scan exact known sources for selected app(s)
                 for (src in KNOWN_SOURCES) {
                     if (cancelRequested.get()) break
+                    if (src.app == "telegram" && !syncTg) continue
+                    if (src.app == "snapchat" && !syncSnap) continue
                     val rootDir = File(src.path)
                     if (!rootDir.exists() || !rootDir.isDirectory) continue
-                    val canList = try { rootDir.listFiles() != null } catch (_: Exception) { false }
-                    if (!canList) continue
+                    if (try { rootDir.listFiles() == null } catch (_: Exception) { true }) continue
                     scannedRoots.add(src.path)
-
-                    val stack = ArrayDeque<File>()
-                    stack.addLast(rootDir)
+                    val stack = ArrayDeque<File>().apply { addLast(rootDir) }
                     while (stack.isNotEmpty() && !cancelRequested.get()) {
                         val dir = stack.removeLast()
-                        val relDir = dir.absolutePath.removePrefix(rootDir.absolutePath).trimStart('/')
-                        currentFolder = if (relDir.isEmpty()) src.label else "${src.label}/$relDir"
-
+                        currentFolder = src.label
                         val children = try { dir.listFiles() } catch (_: Exception) { null } ?: continue
                         for (child in children) {
                             if (cancelRequested.get()) break
                             try {
-                                val fName = child.name
-                                // Skip Android MediaStore trashed files & 0-byte .nomedia markers
-                                if (fName.startsWith(".trashed-")) continue
+                                val nm = child.name
+                                if (nm.startsWith(".trashed-")) continue
                                 if (child.isDirectory) {
-                                    if (fName.equals(".trash", ignoreCase = true)) continue
-                                    stack.addLast(child)
+                                    if (!nm.equals(".trash", true)) stack.addLast(child)
                                     continue
                                 }
-                                if (!child.isFile) continue
-                                if (fName.equals(".nomedia", ignoreCase = true) && child.length() == 0L) continue
-                                val fSize = child.length()
-                                if (fSize <= 0L) continue
-                                val fMod = child.lastModified()
-                                val rawRel = child.absolutePath.removePrefix(rootDir.absolutePath).trimStart('/')
-                                scannedCount++
-
-                                val fastKey = "${src.path}::$rawRel::$fSize::$fMod"
-                                if (tombFast.contains(fastKey)) {
-                                    skippedCount++
-                                    continue
-                                }
-                                val existingFast = byFastKey[fastKey]
-                                if (existingFast != null) {
-                                    seenIds.add(existingFast.optString("id"))
-                                    if (!existingFast.optBoolean("sourceExists", true)) {
-                                        existingFast.put("sourceExists", true)
-                                        pendingDirty++
-                                    }
-                                    skippedCount++
-                                    flushIfNeeded()
-                                    continue
-                                }
-
-                                val tmpFile = File(tempRoot(), "copy_${System.nanoTime()}.part")
-                                val sha256 = copyAndHash(child, tmpFile)
-                                val hashKey = "${src.path}::$rawRel::$sha256"
-                                if (tombHash.contains(hashKey)) {
-                                    tmpFile.delete()
-                                    tombFast.add(fastKey)
-                                    skippedCount++
-                                    continue
-                                }
-                                val existingHash = byHashKey[hashKey]
-                                if (existingHash != null) {
-                                    tmpFile.delete()
-                                    seenIds.add(existingHash.optString("id"))
-                                    existingHash.put("sourceExists", true)
-                                    existingHash.put("sourceModifiedMs", fMod)
-                                    byFastKey[fastKey] = existingHash
-                                    skippedCount++
-                                    pendingDirty++
-                                    flushIfNeeded()
-                                    continue
-                                }
-
-                                val rawExt = child.extension.lowercase()
-                                val sniffed = if (SNIFFABLE_EXTS.contains(rawExt)) detectRealExtension(tmpFile) else null
-                                val effectiveExt = sniffed ?: rawExt
-                                val detected = sniffed != null
-
-                                val segs = (if (detected) "$rawRel.$sniffed" else rawRel)
-                                    .split('/').filter { it.isNotEmpty() }.map { sanitizeSegment(it) }
-                                val safeRel = (src.vaultPrefix.split('/') + segs).joinToString("/")
-                                val dstFile = uniqueDestination(safeRel, sha256.take(8))
-                                dstFile.parentFile?.mkdirs()
-                                if (!tmpFile.renameTo(dstFile)) {
-                                    tmpFile.copyTo(dstFile, overwrite = false)
-                                    tmpFile.delete()
-                                }
-
-                                val baseId = "${src.app}_${sha256.take(14)}_${rawRel.hashCode().toUInt().toString(16)}"
-                                var finalId = baseId
-                                var suffix = 2
-                                while (idx.items.containsKey(finalId)) {
-                                    finalId = "${baseId}_$suffix"
-                                    suffix++
-                                }
-
-                                val entry = JSONObject()
-                                entry.put("id", finalId)
-                                entry.put("app", src.app)
-                                entry.put("name", dstFile.name)
-                                entry.put("originalName", fName)
-                                entry.put("relativePath", rawRel)
-                                entry.put("sourceRoot", src.path)
-                                entry.put("sourceLabel", src.label)
-                                entry.put("vaultPath", dstFile.absolutePath)
-                                entry.put("ext", effectiveExt)
-                                entry.put("rawExt", rawExt)
-                                entry.put("detectedFromMagic", detected)
-                                entry.put("size", dstFile.length())
-                                entry.put("sourceModifiedMs", fMod)
-                                entry.put("savedAtMs", System.currentTimeMillis())
-                                entry.put("sha256", sha256)
-                                entry.put("sourceExists", true)
-
-                                idx.items[finalId] = entry
-                                byHashKey[hashKey] = entry
-                                byFastKey[fastKey] = entry
-                                seenIds.add(finalId)
-                                copiedCount++
-                                copiedBytes += dstFile.length()
-                                pendingDirty++
-                                flushIfNeeded()
-                            } catch (e: InterruptedException) {
-                                throw e
-                            } catch (_: Exception) {
-                                failedCount++
-                            }
+                                if (!child.isFile || (nm.equals(".nomedia", true) && child.length() == 0L)) continue
+                                val rel = child.absolutePath.removePrefix(rootDir.absolutePath).trimStart('/')
+                                ingestFile(child, src.app, src.path, src.label, src.vaultPrefix.split('/'), rel)
+                            } catch (e: InterruptedException) { throw e } catch (_: Exception) { failedCount++ }
                         }
                     }
                 }
 
-                // 2. Deep scan accessible phone storage for scattered `Snapchat-*` files
-                //    (e.g. Pictures/Instagram, DCIM/Restored, Xender/image, Pictures/Screenshots, etc.)
-                if (!cancelRequested.get()) {
+                // 2. Deep scan for scattered `Snapchat-*` files only when syncing Snapchat
+                if (syncSnap && !cancelRequested.get()) {
                     val extRoot = File(DEEP_SNAP_ROOT)
                     if (extRoot.exists() && extRoot.isDirectory) {
-                        val knownRootsLower = KNOWN_SOURCES.map { it.path.lowercase() }.toSet()
-                        val deepStack = ArrayDeque<Pair<File, Int>>()
-                        deepStack.addLast(extRoot to 0)
+                        val knownLower = KNOWN_SOURCES.map { it.path.lowercase() }.toSet()
+                        val deepStack = ArrayDeque<Pair<File, Int>>().apply { addLast(extRoot to 0) }
                         while (deepStack.isNotEmpty() && !cancelRequested.get()) {
                             val (dir, depth) = deepStack.removeLast()
                             if (depth > 6) continue
-                            val dPath = dir.absolutePath
-                            val dLow = dPath.lowercase()
-                            // Skip kernel-locked Android/data & Android/obb and already-scanned exact roots
+                            val dLow = dir.absolutePath.lowercase()
                             if (dLow.startsWith("/storage/emulated/0/android/data") ||
                                 dLow.startsWith("/storage/emulated/0/android/obb") ||
-                                dLow.startsWith("/storage/emulated/0/android/media/com.whatsapp")) {
-                                continue
-                            }
-                            if (depth > 0 && knownRootsLower.contains(dLow)) {
-                                continue
-                            }
+                                dLow.startsWith("/storage/emulated/0/android/media/com.whatsapp")) continue
+                            if (depth > 0 && knownLower.contains(dLow)) continue
                             val children = try { dir.listFiles() } catch (_: Exception) { null } ?: continue
                             for (child in children) {
                                 if (cancelRequested.get()) break
                                 try {
-                                    val fName = child.name
-                                    if (fName.startsWith(".trashed-")) continue
+                                    val nm = child.name
+                                    if (nm.startsWith(".trashed-")) continue
                                     if (child.isDirectory) {
-                                        if (fName.equals(".trash", true) ||
-                                            fName.equals(".thumbs", true) ||
-                                            fName.equals(".shared", true)) {
-                                            continue
+                                        if (!nm.equals(".trash", true) && !nm.equals(".thumbs", true) && !nm.equals(".shared", true)) {
+                                            deepStack.addLast(child to (depth + 1))
                                         }
-                                        deepStack.addLast(child to (depth + 1))
                                         continue
                                     }
-                                    if (!child.isFile) continue
-                                    if (!fName.lowercase().startsWith("snapchat-")) continue
-                                    val fSize = child.length()
-                                    if (fSize <= 0L) continue
-                                    val fMod = child.lastModified()
-                                    val parentFolder = child.parentFile?.name ?: "Phone"
-                                    val rawRel = child.absolutePath.removePrefix(DEEP_SNAP_ROOT).trimStart('/')
-                                    scannedCount++
-                                    currentFolder = "Deep Scan/$parentFolder"
-
-                                    val fastKey = "$DEEP_SNAP_ROOT::$rawRel::$fSize::$fMod"
-                                    if (tombFast.contains(fastKey)) {
-                                        skippedCount++
-                                        continue
-                                    }
-                                    val existingFast = byFastKey[fastKey]
-                                    if (existingFast != null) {
-                                        seenIds.add(existingFast.optString("id"))
-                                        if (!existingFast.optBoolean("sourceExists", true)) {
-                                            existingFast.put("sourceExists", true)
-                                            pendingDirty++
-                                        }
-                                        skippedCount++
-                                        flushIfNeeded()
-                                        continue
-                                    }
-
-                                    val tmpFile = File(tempRoot(), "copy_${System.nanoTime()}.part")
-                                    val sha256 = copyAndHash(child, tmpFile)
-                                    val hashKey = "$DEEP_SNAP_ROOT::$rawRel::$sha256"
-                                    if (tombHash.contains(hashKey)) {
-                                        tmpFile.delete()
-                                        tombFast.add(fastKey)
-                                        skippedCount++
-                                        continue
-                                    }
-                                    val existingHash = byHashKey[hashKey]
-                                    if (existingHash != null) {
-                                        tmpFile.delete()
-                                        seenIds.add(existingHash.optString("id"))
-                                        existingHash.put("sourceExists", true)
-                                        existingHash.put("sourceModifiedMs", fMod)
-                                        byFastKey[fastKey] = existingHash
-                                        skippedCount++
-                                        pendingDirty++
-                                        flushIfNeeded()
-                                        continue
-                                    }
-
-                                    val rawExt = child.extension.lowercase()
-                                    val sniffed = if (SNIFFABLE_EXTS.contains(rawExt)) detectRealExtension(tmpFile) else null
-                                    val effectiveExt = sniffed ?: rawExt
-                                    val detected = sniffed != null
-
-                                    val segs = (if (detected) "$rawRel.$sniffed" else rawRel)
-                                        .split('/').filter { it.isNotEmpty() }.map { sanitizeSegment(it) }
-                                    val safeRel = (listOf("snapchat", "deep_found") + segs).joinToString("/")
-                                    val dstFile = uniqueDestination(safeRel, sha256.take(8))
-                                    dstFile.parentFile?.mkdirs()
-                                    if (!tmpFile.renameTo(dstFile)) {
-                                        tmpFile.copyTo(dstFile, overwrite = false)
-                                        tmpFile.delete()
-                                    }
-
-                                    val baseId = "snapchat_${sha256.take(14)}_${rawRel.hashCode().toUInt().toString(16)}"
-                                    var finalId = baseId
-                                    var suffix = 2
-                                    while (idx.items.containsKey(finalId)) {
-                                        finalId = "${baseId}_$suffix"
-                                        suffix++
-                                    }
-
-                                    val entry = JSONObject()
-                                    entry.put("id", finalId)
-                                    entry.put("app", "snapchat")
-                                    entry.put("name", dstFile.name)
-                                    entry.put("originalName", fName)
-                                    entry.put("relativePath", rawRel)
-                                    entry.put("sourceRoot", DEEP_SNAP_ROOT)
-                                    entry.put("sourceLabel", "Snapchat ($parentFolder)")
-                                    entry.put("vaultPath", dstFile.absolutePath)
-                                    entry.put("ext", effectiveExt)
-                                    entry.put("rawExt", rawExt)
-                                    entry.put("detectedFromMagic", detected)
-                                    entry.put("size", dstFile.length())
-                                    entry.put("sourceModifiedMs", fMod)
-                                    entry.put("savedAtMs", System.currentTimeMillis())
-                                    entry.put("sha256", sha256)
-                                    entry.put("sourceExists", true)
-
-                                    idx.items[finalId] = entry
-                                    byHashKey[hashKey] = entry
-                                    byFastKey[fastKey] = entry
-                                    seenIds.add(finalId)
-                                    copiedCount++
-                                    copiedBytes += dstFile.length()
-                                    pendingDirty++
-                                    flushIfNeeded()
-                                } catch (e: InterruptedException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    failedCount++
-                                }
+                                    if (!child.isFile || !nm.lowercase().startsWith("snapchat-")) continue
+                                    val parentName = child.parentFile?.name ?: "Phone"
+                                    val rel = child.absolutePath.removePrefix(DEEP_SNAP_ROOT).trimStart('/')
+                                    currentFolder = "Deep Scan/$parentName"
+                                    ingestFile(child, "snapchat", DEEP_SNAP_ROOT, "Snapchat ($parentName)", listOf("snapchat", "deep_found"), rel)
+                                } catch (e: InterruptedException) { throw e } catch (_: Exception) { failedCount++ }
                             }
                         }
                         scannedRoots.add(DEEP_SNAP_ROOT)
@@ -743,23 +495,23 @@ class SocialVaultManager(private val context: Context) {
                 // Mark removed items (NEVER delete from vault)
                 if (!cancelRequested.get() && scannedRoots.isNotEmpty()) {
                     for (obj in idx.items.values) {
-                        val sr = obj.optString("sourceRoot")
-                        if (!scannedRoots.contains(sr)) continue
-                        val eid = obj.optString("id")
-                        if (seenIds.contains(eid)) {
-                            if (!obj.optBoolean("sourceExists", true)) {
-                                obj.put("sourceExists", true)
-                                pendingDirty++
-                            }
-                        } else if (obj.optBoolean("sourceExists", true)) {
-                            obj.put("sourceExists", false)
-                            pendingDirty++
+                        val app = obj.optString("app")
+                        if (app == "telegram" && !syncTg) continue
+                        if (app == "snapchat" && !syncSnap) continue
+                        if (!scannedRoots.contains(obj.optString("sourceRoot"))) continue
+                        val exists = seenIds.contains(obj.optString("id"))
+                        if (obj.optBoolean("sourceExists", true) != exists) {
+                            obj.put("sourceExists", exists); pendingDirty++
                         }
                     }
                 }
 
+                val now = System.currentTimeMillis()
+                if (!cancelRequested.get()) {
+                    if (syncTg) tgLastSyncMs = now
+                    if (syncSnap) snapLastSyncMs = now
+                }
                 flushIfNeeded(force = true)
-                lastSyncFinishedMs = System.currentTimeMillis()
                 currentFolder = ""
             } catch (_: InterruptedException) {
                 lastError = "Sync cancelled"
@@ -767,57 +519,120 @@ class SocialVaultManager(private val context: Context) {
                 lastError = e.message ?: "Sync failed"
             } finally {
                 try { tempRoot().listFiles()?.forEach { it.delete() } } catch (_: Exception) {}
+                syncingApp = ""
                 isSyncing.set(false)
             }
         }.start()
 
-        return mapOf("started" to true, "vaultPath" to vaultRoot().absolutePath)
+        return mapOf("started" to true, "syncingApp" to syncingApp)
     }
 
+    /** Soft-deletes items to recoverable 30-day Trash bin inside the vault. */
     fun deleteVaultItems(ids: List<String>): Map<String, Any> {
-        var deletedCount = 0
-        var freedBytes = 0L
+        var deletedCount = 0; var movedBytes = 0L
         synchronized(lock) {
             val idx = loadIndexLocked()
+            val now = System.currentTimeMillis()
             for (id in ids.toHashSet()) {
                 val obj = idx.items.remove(id) ?: continue
                 val vFile = File(obj.optString("vaultPath"))
                 if (vFile.exists()) {
-                    val len = vFile.length()
-                    if (vFile.delete()) freedBytes += len
-                    cleanupEmptyParents(vFile.parentFile)
+                    movedBytes += vFile.length()
+                    val tFile = File(trashRoot(), "${id}_${VaultStorageHelper.sanitizeSegment(vFile.name)}")
+                    VaultStorageHelper.moveFileSafely(vFile, tFile)
+                    VaultStorageHelper.cleanupEmptyParents(vFile.parentFile, filesRoot())
+                    obj.put("trashPath", tFile.absolutePath)
                 }
-                val tomb = JSONObject()
-                tomb.put("sourceRoot", obj.optString("sourceRoot"))
-                tomb.put("relativePath", obj.optString("relativePath"))
-                tomb.put("sha256", obj.optString("sha256"))
-                tomb.put("size", obj.optLong("size", 0L))
-                tomb.put("sourceModifiedMs", obj.optLong("sourceModifiedMs", 0L))
-                tomb.put("deletedAtMs", System.currentTimeMillis())
-                idx.tombstones.put(tomb)
+                obj.put("deletedAtMs", now)
+                idx.trash[id] = obj
+                idx.tombstones.put(JSONObject().apply {
+                    put("app", obj.optString("app"))
+                    put("sourceRoot", obj.optString("sourceRoot"))
+                    put("relativePath", obj.optString("relativePath"))
+                    put("sha256", obj.optString("sha256"))
+                    put("size", obj.optLong("size", 0L))
+                    put("sourceModifiedMs", obj.optLong("sourceModifiedMs", 0L))
+                    put("deletedAtMs", now)
+                })
                 deletedCount++
             }
             saveIndexLocked(idx)
         }
-        return mapOf("deletedCount" to deletedCount, "freedBytes" to freedBytes)
+        return mapOf("deletedCount" to deletedCount, "freedBytes" to movedBytes)
     }
 
-    private fun cleanupEmptyParents(dir: File?) {
-        val stop = filesRoot().absolutePath
-        var cur = dir
-        while (cur != null && cur.absolutePath != stop && cur.absolutePath.startsWith(stop)) {
-            val list = cur.listFiles()
-            if (list == null || list.isNotEmpty()) break
-            if (!cur.delete()) break
-            cur = cur.parentFile
+    fun listTrashItems(targetApp: String? = null): List<Map<String, Any>> {
+        return synchronized(lock) {
+            val idx = loadIndexLocked()
+            if (purgeExpiredTrashLocked(idx)) saveIndexLocked(idx)
+            idx.trash.values
+                .filter { targetApp == null || it.optString("app") == targetApp }
+                .map { obj ->
+                    mapOf(
+                        "id" to obj.optString("id"),
+                        "app" to obj.optString("app"),
+                        "name" to obj.optString("name"),
+                        "sourceLabel" to obj.optString("sourceLabel"),
+                        "ext" to obj.optString("ext"),
+                        "size" to obj.optLong("size", 0L),
+                        "deletedAtMs" to obj.optLong("deletedAtMs", 0L)
+                    )
+                }
+                .sortedByDescending { (it["deletedAtMs"] as? Long) ?: 0L }
         }
+    }
+
+    fun restoreTrashItems(ids: List<String>): Int {
+        var restored = 0
+        synchronized(lock) {
+            val idx = loadIndexLocked()
+            for (id in ids.toHashSet()) {
+                val obj = idx.trash.remove(id) ?: continue
+                val tFile = File(obj.optString("trashPath"))
+                val dst = File(obj.optString("vaultPath"))
+                if (tFile.exists()) {
+                    VaultStorageHelper.moveFileSafely(tFile, dst)
+                }
+                if (dst.exists()) {
+                    obj.remove("trashPath"); obj.remove("deletedAtMs")
+                    idx.items[id] = obj
+                    restored++
+                }
+            }
+            saveIndexLocked(idx)
+        }
+        return restored
+    }
+
+    fun emptyTrash(ids: List<String>? = null, targetApp: String? = null): Map<String, Any> {
+        var count = 0; var freed = 0L
+        synchronized(lock) {
+            val idx = loadIndexLocked()
+            val toDelete = idx.trash.entries
+                .filter { (id, obj) ->
+                    (ids == null || ids.contains(id)) &&
+                        (targetApp == null || obj.optString("app") == targetApp)
+                }
+                .map { it.key }
+            for (id in toDelete) {
+                val obj = idx.trash.remove(id) ?: continue
+                val f = File(obj.optString("trashPath"))
+                if (f.exists()) {
+                    val len = f.length()
+                    if (f.delete()) freed += len
+                }
+                count++
+            }
+            saveIndexLocked(idx)
+        }
+        return mapOf("deletedCount" to count, "freedBytes" to freed)
     }
 
     fun clearTombstones(): Int {
         return synchronized(lock) {
             val idx = loadIndexLocked()
             val cleared = idx.tombstones.length()
-            saveIndexLocked(LoadedIndex(idx.items, JSONArray()))
+            saveIndexLocked(LoadedIndex(idx.items, idx.trash, JSONArray()))
             cleared
         }
     }

@@ -135,14 +135,26 @@ extension _SettingsTabExt on _OmniOsShellState {
                 const Divider(height: 1),
                 SwitchListTile(
                   secondary: const TelegramIcon(size: 26),
-                  title: const Text('Telegram & Snapchat Auto-Sync',
+                  title: const Text('Telegram Auto-Sync',
                       style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
                   subtitle: Text(
-                    'TG: ${_socialVault.items.where((i) => i.isTelegram).length} • Snap: ${_socialVault.items.where((i) => i.isSnapchat).length} saved',
+                    '${_socialVault.items.where((i) => i.isTelegram).length} saved • ${SocialVaultService.formatBytes(_socialVault.items.where((i) => i.isTelegram).fold<int>(0, (s, e) => s + e.size))}',
                     style: const TextStyle(fontSize: 11),
                   ),
-                  value: _socialVault.autoSyncEnabled,
-                  onChanged: _socialVault.setAutoSyncEnabled,
+                  value: _socialVault.tgAutoSyncEnabled,
+                  onChanged: (v) => _socialVault.setAutoSyncFor('telegram', v),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  secondary: const SnapchatIcon(size: 26),
+                  title: const Text('Snapchat Auto-Sync',
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    '${_socialVault.items.where((i) => i.isSnapchat).length} saved • ${SocialVaultService.formatBytes(_socialVault.items.where((i) => i.isSnapchat).fold<int>(0, (s, e) => s + e.size))}',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  value: _socialVault.snapAutoSyncEnabled,
+                  onChanged: (v) => _socialVault.setAutoSyncFor('snapchat', v),
                 ),
                 const Divider(height: 1),
                 Padding(
@@ -150,14 +162,27 @@ extension _SettingsTabExt on _OmniOsShellState {
                   child: SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
-                      icon: const Icon(Icons.sync, size: 17),
-                      label: const Text('Sync All Vaults Now'),
-                      onPressed: () {
-                        _waVault.startSync();
-                        _socialVault.startSync();
-                        AppUi.showSnack(
-                            context, 'Syncing WhatsApp, Telegram & Snapchat...');
-                      },
+                      icon: (_waVault.isSyncing || _socialVault.isSyncing)
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.sync, size: 17),
+                      label: Text((_waVault.isSyncing || _socialVault.isSyncing)
+                          ? 'Syncing Vaults...'
+                          : 'Sync All Vaults Now'),
+                      onPressed: (_waVault.isSyncing || _socialVault.isSyncing)
+                          ? null
+                          : () {
+                              _waVault.startSync();
+                              _socialVault.startSync();
+                              AppUi.showSnack(context,
+                                  'Syncing WhatsApp, Telegram & Snapchat...');
+                            },
                     ),
                   ),
                 ),

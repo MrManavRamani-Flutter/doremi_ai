@@ -8,6 +8,7 @@ import '../../theme/theme_manager.dart';
 import '../../widgets/common_ui.dart';
 import '../../widgets/social_icons.dart';
 import '../../widgets/vault_media_viewers.dart';
+import '../../widgets/vault_trash_sheet.dart';
 import 'file_details_screen.dart';
 import 'file_doc_reader_screen.dart';
 import 'image_viewer_screen.dart';
@@ -70,6 +71,7 @@ class _SocialVaultScreenState extends State<SocialVaultScreen>
   bool _isAudioPlaying = false;
   final ValueNotifier<Duration> _audioPos = ValueNotifier(Duration.zero);
   final ValueNotifier<Duration> _audioDur = ValueNotifier(Duration.zero);
+  final List<StreamSubscription<dynamic>> _audioSubs = [];
 
   int _itemsVersion = 0;
   int _lastItemsVersion = -1;
@@ -86,6 +88,12 @@ class _SocialVaultScreenState extends State<SocialVaultScreen>
   bool _didResumeSyncCheck = false;
 
   bool get _isSnap => _appMode == SocialAppFilter.snapchat;
+  String get _appKey => _isSnap ? 'snapchat' : 'telegram';
+  bool get _isThisSyncing =>
+      _vault.isSyncing &&
+      (_vault.syncingApp.isEmpty ||
+          _vault.syncingApp == 'all' ||
+          _vault.syncingApp == _appKey);
   bool get _inSelectionMode => _selectedIds.isNotEmpty;
   String get _appName => _isSnap ? 'Snapchat' : 'Telegram';
   Color get _accent =>
@@ -103,21 +111,23 @@ class _SocialVaultScreenState extends State<SocialVaultScreen>
     WidgetsBinding.instance.addObserver(this);
     _vault.addListener(_onVaultChanged);
 
-    _audioPlayer.onPlayerStateChanged.listen((s) {
-      if (mounted) setState(() => _isAudioPlaying = s == PlayerState.playing);
-    });
-    _audioPlayer.onPositionChanged.listen((p) {
-      if (mounted) _audioPos.value = p;
-    });
-    _audioPlayer.onDurationChanged.listen((d) {
-      if (mounted) _audioDur.value = d;
-    });
-    _audioPlayer.onPlayerComplete.listen((_) {
-      if (mounted) {
-        _audioPos.value = Duration.zero;
-        setState(() => _isAudioPlaying = false);
-      }
-    });
+    _audioSubs.addAll([
+      _audioPlayer.onPlayerStateChanged.listen((s) {
+        if (mounted) setState(() => _isAudioPlaying = s == PlayerState.playing);
+      }),
+      _audioPlayer.onPositionChanged.listen((p) {
+        if (mounted) _audioPos.value = p;
+      }),
+      _audioPlayer.onDurationChanged.listen((d) {
+        if (mounted) _audioDur.value = d;
+      }),
+      _audioPlayer.onPlayerComplete.listen((_) {
+        if (mounted) {
+          _audioPos.value = Duration.zero;
+          setState(() => _isAudioPlaying = false);
+        }
+      }),
+    ]);
 
     _boot();
   }
@@ -125,8 +135,10 @@ class _SocialVaultScreenState extends State<SocialVaultScreen>
   Future<void> _boot() async {
     await _vault.initialize();
     if (!mounted) return;
-    if (_vault.hasAllFiles && _vault.autoSyncEnabled && !_vault.isSyncing) {
-      unawaited(_vault.startSync());
+    if (_vault.hasAllFiles &&
+        _vault.autoSyncEnabledFor(_appKey) &&
+        !_vault.isSyncing) {
+      unawaited(_vault.startSync(targetApp: _appKey));
     }
   }
 
@@ -138,9 +150,9 @@ class _SocialVaultScreenState extends State<SocialVaultScreen>
         _didResumeSyncCheck = false;
         if (mounted &&
             _vault.hasAllFiles &&
-            _vault.autoSyncEnabled &&
+            _vault.autoSyncEnabledFor(_appKey) &&
             !_vault.isSyncing) {
-          _vault.startSync();
+          _vault.startSync(targetApp: _appKey);
         }
       });
     }
@@ -168,6 +180,10 @@ class _SocialVaultScreenState extends State<SocialVaultScreen>
     WidgetsBinding.instance.removeObserver(this);
     _vault.removeListener(_onVaultChanged);
     _searchCtrl.dispose();
+    for (final s in _audioSubs) {
+      s.cancel();
+    }
+    _audioSubs.clear();
     _audioPos.dispose();
     _audioDur.dispose();
     _audioPlayer.dispose();
@@ -407,12 +423,16 @@ class _SocialVaultScreenState extends State<SocialVaultScreen>
       _isAudioPlaying = false;
     }
 
-    final res = await _vault.deleteItems(targets.map((e) => e.id).toList());
-    _selectedIds.removeAll(targets.map((e) => e.id));
+    final ids = targets.map((e) => e.id).toList();
+    final res = await _vault.deleteItems(ids);
+    _selectedIds.removeAll(ids);
     if (mounted) {
       AppUi.showSnack(
         context,
-        'Deleted ${res.deletedCount} item(s) • Freed ${SocialVaultService.formatBytes(res.freedBytes)}',
+        'Moved ${res.deletedCount} item(s) to $_appName Trash',
+        actionLabel: 'Restore',
+        onAction: () => _vault.restoreTrashItems(ids),
+        seconds: 5,
       );
       setState(() {});
     }
@@ -481,8 +501,8 @@ class _SocialVaultScreenState extends State<SocialVaultScreen>
             ),
           ] else ...[
             IconButton(
-              tooltip: _vault.isSyncing ? 'Stop Sync' : 'Sync $_appName',
-              icon: _vault.isSyncing
+              tooltip: _isThisSyncing ? 'Stop Sync' : 'Sync $_appName',
+              icon: _isThisSyncing
                   ? SizedBox(
                       width: 18,
                       height: 18,
@@ -492,15 +512,27 @@ class _SocialVaultScreenState extends State<SocialVaultScreen>
                       ),
                     )
                   : Icon(Icons.sync, color: _accent),
-              onPressed: () =>
-                  _vault.isSyncing ? _vault.cancelSync() : _vault.startSync(),
+              onPressed: () => _isThisSyncing
+                  ? _vault.cancelSync()
+                  : _vault.startSync(targetApp: _appKey),
             ),
             PopupMenuButton<String>(
               onSelected: (v) async {
                 if (v == 'auto') {
-                  await _vault.setAutoSyncEnabled(!_vault.autoSyncEnabled);
+                  await _vault.setAutoSyncFor(
+                      _appKey, !_vault.autoSyncEnabledFor(_appKey));
                 } else if (v == 'sources') {
                   await _showSourcesDialog();
+                } else if (v == 'trash') {
+                  await showVaultTrashSheet(
+                    context,
+                    vaultTitle: _appName,
+                    accentColor: _accent,
+                    loadTrash: () => _vault.listTrashItems(targetApp: _appKey),
+                    onRestore: _vault.restoreTrashItems,
+                    onEmpty: (ids) =>
+                        _vault.emptyTrash(ids: ids, targetApp: _appKey),
+                  );
                 } else if (v == 'clear_skip') {
                   final ok = await AppUi.confirmDialog(
                     context,
@@ -511,25 +543,32 @@ class _SocialVaultScreenState extends State<SocialVaultScreen>
                   );
                   if (!ok || !mounted) return;
                   await _vault.clearDeletedSkipList();
-                  await _vault.startSync();
+                  await _vault.startSync(targetApp: _appKey);
                 }
               },
-              itemBuilder: (_) => [
-                CheckedPopupMenuItem(
-                  value: 'auto',
-                  checked: _vault.autoSyncEnabled,
-                  child: const Text('Auto-Sync on App Open'),
-                ),
-                const PopupMenuItem(
-                  value: 'sources',
-                  child: Text('Folder Paths'),
-                ),
-                if (_vault.tombstoneCount > 0)
-                  PopupMenuItem(
-                    value: 'clear_skip',
-                    child: Text('Clear Skip List (${_vault.tombstoneCount})'),
+              itemBuilder: (_) {
+                final tCount = _vault.trashCountFor(_appKey);
+                return [
+                  CheckedPopupMenuItem(
+                    value: 'auto',
+                    checked: _vault.autoSyncEnabledFor(_appKey),
+                    child: Text('Auto-Sync $_appName'),
                   ),
-              ],
+                  const PopupMenuItem(
+                    value: 'sources',
+                    child: Text('Folder Paths'),
+                  ),
+                  PopupMenuItem(
+                    value: 'trash',
+                    child: Text(tCount > 0 ? 'Vault Trash ($tCount)' : 'Vault Trash'),
+                  ),
+                  if (_vault.tombstoneCount > 0)
+                    PopupMenuItem(
+                      value: 'clear_skip',
+                      child: Text('Clear Skip List (${_vault.tombstoneCount})'),
+                    ),
+                ];
+              },
             ),
           ],
         ],
@@ -591,7 +630,7 @@ class _SocialVaultScreenState extends State<SocialVaultScreen>
                           Text(
                             _cachedAppRemoved > 0
                                 ? '$_cachedAppRemoved kept safe after delete'
-                                : 'Last sync: ${SocialVaultService.formatDateTime(_vault.lastSyncMs)}',
+                                : 'Last sync: ${SocialVaultService.formatDateTime(_vault.lastSyncMsFor(_appKey))}',
                             style: TextStyle(
                               fontSize: 11.5,
                               color: _cachedAppRemoved > 0
@@ -611,14 +650,14 @@ class _SocialVaultScreenState extends State<SocialVaultScreen>
                         visualDensity: VisualDensity.compact,
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                       ),
-                      onPressed: () => _vault.isSyncing
+                      onPressed: () => _isThisSyncing
                           ? _vault.cancelSync()
-                          : _vault.startSync(),
-                      child: Text(_vault.isSyncing ? 'Stop' : 'Sync'),
+                          : _vault.startSync(targetApp: _appKey),
+                      child: Text(_isThisSyncing ? 'Stop' : 'Sync'),
                     ),
                   ],
                 ),
-                if (_vault.isSyncing) ...[
+                if (_isThisSyncing) ...[
                   const SizedBox(height: 10),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(4),

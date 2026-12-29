@@ -104,7 +104,30 @@ class MainActivity : FlutterActivity() {
                         }.start()
                     }
                     "startSync" -> {
-                        result.success(socialVault.startSync())
+                        val targetApp = call.argument<String>("targetApp")
+                        result.success(socialVault.startSync(targetApp))
+                    }
+                    "listTrashItems" -> {
+                        val targetApp = call.argument<String>("targetApp")
+                        Thread {
+                            val data = socialVault.listTrashItems(targetApp)
+                            runOnUiThread { result.success(data) }
+                        }.start()
+                    }
+                    "restoreTrashItems" -> {
+                        val ids = call.argument<List<String>>("ids") ?: emptyList()
+                        Thread {
+                            val count = socialVault.restoreTrashItems(ids)
+                            runOnUiThread { result.success(count) }
+                        }.start()
+                    }
+                    "emptyTrash" -> {
+                        val ids = call.argument<List<String>>("ids")
+                        val targetApp = call.argument<String>("targetApp")
+                        Thread {
+                            val data = socialVault.emptyTrash(ids, targetApp)
+                            runOnUiThread { result.success(data) }
+                        }.start()
                     }
                     "cancelSync" -> {
                         result.success(socialVault.cancelSync())
@@ -175,6 +198,26 @@ class MainActivity : FlutterActivity() {
                         Thread {
                             val count = whatsappVault.clearTombstones()
                             runOnUiThread { result.success(count) }
+                        }.start()
+                    }
+                    "listTrashItems" -> {
+                        Thread {
+                            val data = whatsappVault.listTrashItems()
+                            runOnUiThread { result.success(data) }
+                        }.start()
+                    }
+                    "restoreTrashItems" -> {
+                        val ids = call.argument<List<String>>("ids") ?: emptyList()
+                        Thread {
+                            val count = whatsappVault.restoreTrashItems(ids)
+                            runOnUiThread { result.success(count) }
+                        }.start()
+                    }
+                    "emptyTrash" -> {
+                        val ids = call.argument<List<String>>("ids")
+                        Thread {
+                            val data = whatsappVault.emptyTrash(ids)
+                            runOnUiThread { result.success(data) }
                         }.start()
                     }
                     "getVaultRootPath" -> {

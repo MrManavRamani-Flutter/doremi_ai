@@ -111,7 +111,7 @@ void main() {
     expect(find.text('Databases'), findsNothing);
 
     // When vault has no data, empty category tabs stay hidden; only Folders shows.
-    expect(find.widgetWithText(ChoiceChip, 'Folders (5)'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, 'Folders'), findsOneWidget);
     expect(find.widgetWithText(ChoiceChip, 'Statuses'), findsNothing);
     expect(find.widgetWithText(ChoiceChip, 'Stickers'), findsNothing);
     expect(find.widgetWithText(ChoiceChip, 'Videos'), findsNothing);

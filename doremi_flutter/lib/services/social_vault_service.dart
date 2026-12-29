@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../widgets/vault_trash_sheet.dart';
 
 enum SocialAppFilter {
   all('All'),
@@ -202,21 +203,29 @@ class SocialVaultService extends ChangeNotifier {
       MethodChannel('com.doremi.doremi_flutter/device');
 
   static const _prefAutoSync = 'social_vault_auto_sync_v1';
+  static const _prefTgAutoSync = 'social_tg_auto_sync_v1';
+  static const _prefSnapAutoSync = 'social_snap_auto_sync_v1';
   static const _prefLastSyncMs = 'social_vault_last_sync_ms_v1';
 
   bool _initialized = false;
   bool _hasAllFiles = false;
   bool _isSyncing = false;
   bool _loadingItems = false;
-  bool _autoSyncEnabled = true;
+  bool _tgAutoSyncEnabled = true;
+  bool _snapAutoSyncEnabled = true;
 
+  String _syncingApp = '';
   String _vaultPath = '';
   String _currentFolder = '';
   String _lastError = '';
   int _lastSyncMs = 0;
+  int _tgLastSyncMs = 0;
+  int _snapLastSyncMs = 0;
   int _totalBytes = 0;
   int _removedCount = 0;
   int _tombstoneCount = 0;
+  int _tgTrashCount = 0;
+  int _snapTrashCount = 0;
 
   int _scanned = 0;
   int _copied = 0;
@@ -232,15 +241,28 @@ class SocialVaultService extends ChangeNotifier {
   bool get hasAllFiles => _hasAllFiles;
   bool get isSyncing => _isSyncing;
   bool get loadingItems => _loadingItems;
-  bool get autoSyncEnabled => _autoSyncEnabled;
+  bool get autoSyncEnabled => _tgAutoSyncEnabled || _snapAutoSyncEnabled;
+  bool get tgAutoSyncEnabled => _tgAutoSyncEnabled;
+  bool get snapAutoSyncEnabled => _snapAutoSyncEnabled;
+  bool autoSyncEnabledFor(String app) =>
+      app == 'snapchat' ? _snapAutoSyncEnabled : _tgAutoSyncEnabled;
 
+  String get syncingApp => _syncingApp;
   String get vaultPath => _vaultPath;
   String get currentFolder => _currentFolder;
   String get lastError => _lastError;
   int get lastSyncMs => _lastSyncMs;
+  int get tgLastSyncMs => _tgLastSyncMs;
+  int get snapLastSyncMs => _snapLastSyncMs;
+  int lastSyncMsFor(String app) =>
+      app == 'snapchat' ? _snapLastSyncMs : _tgLastSyncMs;
   int get totalBytes => _totalBytes;
   int get removedCount => _removedCount;
   int get tombstoneCount => _tombstoneCount;
+  int get tgTrashCount => _tgTrashCount;
+  int get snapTrashCount => _snapTrashCount;
+  int trashCountFor(String app) =>
+      app == 'snapchat' ? _snapTrashCount : _tgTrashCount;
 
   int get scanned => _scanned;
   int get copied => _copied;
@@ -253,17 +275,34 @@ class SocialVaultService extends ChangeNotifier {
 
   Future<void> initialize() async {
     final prefs = await SharedPreferences.getInstance();
-    _autoSyncEnabled = prefs.getBool(_prefAutoSync) ?? true;
+    final legacyAuto = prefs.getBool(_prefAutoSync) ?? true;
+    _tgAutoSyncEnabled = prefs.getBool(_prefTgAutoSync) ?? legacyAuto;
+    _snapAutoSyncEnabled = prefs.getBool(_prefSnapAutoSync) ?? legacyAuto;
     _lastSyncMs = prefs.getInt(_prefLastSyncMs) ?? 0;
     _initialized = true;
     await refreshSourcesAndStatus();
     await loadItems();
   }
 
+  Future<void> setAutoSyncFor(String app, bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (app == 'snapchat') {
+      _snapAutoSyncEnabled = value;
+      await prefs.setBool(_prefSnapAutoSync, value);
+    } else {
+      _tgAutoSyncEnabled = value;
+      await prefs.setBool(_prefTgAutoSync, value);
+    }
+    notifyListeners();
+  }
+
   Future<void> setAutoSyncEnabled(bool value) async {
-    _autoSyncEnabled = value;
+    _tgAutoSyncEnabled = value;
+    _snapAutoSyncEnabled = value;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_prefAutoSync, value);
+    await prefs.setBool(_prefTgAutoSync, value);
+    await prefs.setBool(_prefSnapAutoSync, value);
     notifyListeners();
   }
 
@@ -296,12 +335,20 @@ class SocialVaultService extends ChangeNotifier {
 
   void _applyStatus(Map<String, dynamic> status) {
     _isSyncing = status['isSyncing'] == true;
+    _syncingApp = status['syncingApp']?.toString() ?? '';
     _hasAllFiles = status['hasAllFiles'] == true;
     _vaultPath = status['vaultPath']?.toString() ?? _vaultPath;
     _totalBytes = (status['totalBytes'] as num?)?.toInt() ?? _totalBytes;
     _removedCount = (status['removedCount'] as num?)?.toInt() ?? _removedCount;
     _tombstoneCount =
         (status['tombstoneCount'] as num?)?.toInt() ?? _tombstoneCount;
+    _tgTrashCount =
+        (status['telegramTrashCount'] as num?)?.toInt() ?? _tgTrashCount;
+    _snapTrashCount =
+        (status['snapchatTrashCount'] as num?)?.toInt() ?? _snapTrashCount;
+    _tgLastSyncMs = (status['tgLastSyncMs'] as num?)?.toInt() ?? _tgLastSyncMs;
+    _snapLastSyncMs =
+        (status['snapLastSyncMs'] as num?)?.toInt() ?? _snapLastSyncMs;
     _scanned = (status['scanned'] as num?)?.toInt() ?? 0;
     _copied = (status['copied'] as num?)?.toInt() ?? 0;
     _skipped = (status['skipped'] as num?)?.toInt() ?? 0;
@@ -330,6 +377,9 @@ class SocialVaultService extends ChangeNotifier {
         _totalBytes = (res['totalBytes'] as num?)?.toInt() ?? 0;
         _removedCount = (res['removedCount'] as num?)?.toInt() ?? 0;
         _tombstoneCount = (res['tombstoneCount'] as num?)?.toInt() ?? 0;
+        _tgLastSyncMs = (res['tgLastSyncMs'] as num?)?.toInt() ?? _tgLastSyncMs;
+        _snapLastSyncMs =
+            (res['snapLastSyncMs'] as num?)?.toInt() ?? _snapLastSyncMs;
         final rawItems = (res['items'] as List<dynamic>?) ?? [];
         _items = rawItems
             .map((e) =>
@@ -344,11 +394,15 @@ class SocialVaultService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> startSync() async {
+  Future<bool> startSync({String? targetApp}) async {
     try {
-      final res = await _channel.invokeMapMethod<String, dynamic>('startSync');
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'startSync',
+        targetApp == null ? null : {'targetApp': targetApp},
+      );
       if (res != null && res['started'] == true) {
         _isSyncing = true;
+        _syncingApp = targetApp ?? 'all';
         _lastError = '';
         _ensurePolling();
         notifyListeners();
@@ -407,9 +461,64 @@ class SocialVaultService extends ChangeNotifier {
   Future<void> autoSyncIfEnabled() async {
     try {
       if (!_initialized) await initialize();
-      if (!_autoSyncEnabled || !_hasAllFiles || _isSyncing) return;
-      await startSync();
+      if (!_hasAllFiles || _isSyncing) return;
+      if (_tgAutoSyncEnabled && _snapAutoSyncEnabled) {
+        await startSync();
+      } else if (_tgAutoSyncEnabled) {
+        await startSync(targetApp: 'telegram');
+      } else if (_snapAutoSyncEnabled) {
+        await startSync(targetApp: 'snapchat');
+      }
     } catch (_) {}
+  }
+
+  Future<List<VaultTrashEntry>> listTrashItems({String? targetApp}) async {
+    try {
+      final raw = await _channel.invokeListMethod<dynamic>(
+        'listTrashItems',
+        targetApp == null ? null : {'targetApp': targetApp},
+      );
+      if (raw == null) return [];
+      return raw
+          .map((e) =>
+              VaultTrashEntry.fromMap(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<int> restoreTrashItems(List<String> ids) async {
+    if (ids.isEmpty) return 0;
+    try {
+      final count = await _channel.invokeMethod<int>(
+            'restoreTrashItems',
+            {'ids': ids},
+          ) ??
+          0;
+      await loadItems();
+      return count;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<({int deletedCount, int freedBytes})> emptyTrash({
+    List<String>? ids,
+    String? targetApp,
+  }) async {
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'emptyTrash',
+        {'ids': ids, 'targetApp': targetApp},
+      );
+      final count = (res?['deletedCount'] as num?)?.toInt() ?? 0;
+      final freed = (res?['freedBytes'] as num?)?.toInt() ?? 0;
+      await refreshSourcesAndStatus();
+      return (deletedCount: count, freedBytes: freed);
+    } catch (_) {
+      return (deletedCount: 0, freedBytes: 0);
+    }
   }
 
   Future<void> openAllFilesSettings() async {

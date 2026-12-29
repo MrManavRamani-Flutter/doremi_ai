@@ -149,7 +149,7 @@ class DoremiWidgetProvider : AppWidgetProvider() {
         if (tts == null) {
             tts = TextToSpeech(context.applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
-                    tts?.language = Locale("en", "IN")
+                    tts?.language = Locale.Builder().setLanguage("en").setRegion("IN").build()
                     tts?.setPitch(1.06f)
                     tts?.setSpeechRate(0.95f)
                     tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "widget_tts")

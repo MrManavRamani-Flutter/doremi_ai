@@ -1,0 +1,7 @@
+# Copy this file to `android/key.properties` and fill in your real release keystore details.
+# Keep `key.properties` and your `.jks` file SECRET and backed up safely (never commit them!).
+storePassword=YOUR_STORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=upload
+storeFile=/absolute/path/to/your-release-key.jks
+

@@ -7,6 +7,7 @@ import '../../theme/app_colors.dart';
 import '../../theme/theme_manager.dart';
 import '../../widgets/common_ui.dart';
 import '../../widgets/vault_media_viewers.dart';
+import '../../widgets/vault_trash_sheet.dart';
 import '../../widgets/whatsapp_icon.dart';
 import 'file_details_screen.dart';
 import 'file_doc_reader_screen.dart';
@@ -54,6 +55,7 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
   bool _isAudioPlaying = false;
   final ValueNotifier<Duration> _audioPos = ValueNotifier(Duration.zero);
   final ValueNotifier<Duration> _audioDur = ValueNotifier(Duration.zero);
+  final List<StreamSubscription<dynamic>> _audioSubs = [];
 
   // Memoized filtering/counts cache for zero-lag scrolling
   int _itemsVersion = 0;
@@ -80,21 +82,23 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
     WidgetsBinding.instance.addObserver(this);
     _vault.addListener(_onVaultChanged);
 
-    _audioPlayer.onPlayerStateChanged.listen((s) {
-      if (mounted) setState(() => _isAudioPlaying = s == PlayerState.playing);
-    });
-    _audioPlayer.onPositionChanged.listen((p) {
-      if (mounted) _audioPos.value = p;
-    });
-    _audioPlayer.onDurationChanged.listen((d) {
-      if (mounted) _audioDur.value = d;
-    });
-    _audioPlayer.onPlayerComplete.listen((_) {
-      if (mounted) {
-        _audioPos.value = Duration.zero;
-        setState(() => _isAudioPlaying = false);
-      }
-    });
+    _audioSubs.addAll([
+      _audioPlayer.onPlayerStateChanged.listen((s) {
+        if (mounted) setState(() => _isAudioPlaying = s == PlayerState.playing);
+      }),
+      _audioPlayer.onPositionChanged.listen((p) {
+        if (mounted) _audioPos.value = p;
+      }),
+      _audioPlayer.onDurationChanged.listen((d) {
+        if (mounted) _audioDur.value = d;
+      }),
+      _audioPlayer.onPlayerComplete.listen((_) {
+        if (mounted) {
+          _audioPos.value = Duration.zero;
+          setState(() => _isAudioPlaying = false);
+        }
+      }),
+    ]);
 
     _boot();
   }
@@ -145,6 +149,10 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
     WidgetsBinding.instance.removeObserver(this);
     _vault.removeListener(_onVaultChanged);
     _searchCtrl.dispose();
+    for (final s in _audioSubs) {
+      s.cancel();
+    }
+    _audioSubs.clear();
     _audioPos.dispose();
     _audioDur.dispose();
     _audioPlayer.dispose();
@@ -227,9 +235,7 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
       }
       folderSet.add(item.folderPath);
     }
-    map[WaVaultCategory.folders] = folderSet.isEmpty
-        ? WhatsAppVaultService.coreFolderNames.length
-        : folderSet.length;
+    map[WaVaultCategory.folders] = folderSet.length;
     _cachedCounts = map;
     _lastCountsVersion = _itemsVersion;
     return map;
@@ -472,12 +478,16 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
       _isAudioPlaying = false;
     }
 
-    final res = await _vault.deleteItems(targets.map((e) => e.id).toList());
-    _selectedIds.removeAll(targets.map((e) => e.id));
+    final ids = targets.map((e) => e.id).toList();
+    final res = await _vault.deleteItems(ids);
+    _selectedIds.removeAll(ids);
     if (mounted) {
       AppUi.showSnack(
         context,
-        'Deleted ${res.deletedCount} item(s) • Freed ${WhatsAppVaultService.formatBytes(res.freedBytes)}',
+        'Moved ${res.deletedCount} item(s) to Vault Trash',
+        actionLabel: 'Restore',
+        onAction: () => _vault.restoreTrashItems(ids),
+        seconds: 5,
       );
       setState(() {});
     }
@@ -622,6 +632,16 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
                   case 'storage':
                     await _showStorageInfoDialog();
                     break;
+                  case 'trash':
+                    await showVaultTrashSheet(
+                      context,
+                      vaultTitle: 'WhatsApp',
+                      accentColor: WhatsAppIcon.brandGreen,
+                      loadTrash: _vault.listTrashItems,
+                      onRestore: _vault.restoreTrashItems,
+                      onEmpty: _vault.emptyTrash,
+                    );
+                    break;
                   case 'open_explorer':
                     if (!context.mounted) return;
                     Navigator.of(context).push(
@@ -663,6 +683,12 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
                 const PopupMenuItem(
                   value: 'storage',
                   child: Text('Vault Storage Info'),
+                ),
+                PopupMenuItem(
+                  value: 'trash',
+                  child: Text(_vault.trashCount > 0
+                      ? 'Vault Trash (${_vault.trashCount})'
+                      : 'Vault Trash'),
                 ),
                 if (_vault.tombstoneCount > 0)
                   PopupMenuItem(

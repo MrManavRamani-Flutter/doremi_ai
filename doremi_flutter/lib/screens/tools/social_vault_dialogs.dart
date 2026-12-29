@@ -234,7 +234,7 @@ extension _SocialVaultDialogsExt on _SocialVaultScreenState {
             ),
             onPressed: () {
               Navigator.pop(ctx);
-              _vault.startSync();
+              _vault.startSync(targetApp: _appKey);
             },
             child: const Text('Sync Now'),
           ),

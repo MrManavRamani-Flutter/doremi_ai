@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../widgets/vault_trash_sheet.dart';
 
 enum WaVaultCategory {
   useful('Useful'),
@@ -316,6 +317,7 @@ class WhatsAppVaultService extends ChangeNotifier {
   int _totalBytes = 0;
   int _removedFromWaCount = 0;
   int _tombstoneCount = 0;
+  int _trashCount = 0;
 
   int _scanned = 0;
   int _copied = 0;
@@ -343,6 +345,7 @@ class WhatsAppVaultService extends ChangeNotifier {
   int get totalBytes => _totalBytes;
   int get removedFromWaCount => _removedFromWaCount;
   int get tombstoneCount => _tombstoneCount;
+  int get trashCount => _trashCount;
 
   int get scanned => _scanned;
   int get copied => _copied;
@@ -422,6 +425,7 @@ class WhatsAppVaultService extends ChangeNotifier {
         (status['removedFromWaCount'] as num?)?.toInt() ?? _removedFromWaCount;
     _tombstoneCount =
         (status['tombstoneCount'] as num?)?.toInt() ?? _tombstoneCount;
+    _trashCount = (status['trashCount'] as num?)?.toInt() ?? _trashCount;
     _scanned = (status['scanned'] as num?)?.toInt() ?? 0;
     _copied = (status['copied'] as num?)?.toInt() ?? 0;
     _skipped = (status['skipped'] as num?)?.toInt() ?? 0;
@@ -458,6 +462,7 @@ class WhatsAppVaultService extends ChangeNotifier {
         _removedFromWaCount =
             (res['removedFromWaCount'] as num?)?.toInt() ?? 0;
         _tombstoneCount = (res['tombstoneCount'] as num?)?.toInt() ?? 0;
+        _trashCount = (res['trashCount'] as num?)?.toInt() ?? 0;
         final rawVisited = res['visitedFolders'] as List<dynamic>?;
         if (rawVisited != null) {
           _visitedFolders = rawVisited
@@ -669,6 +674,50 @@ class WhatsAppVaultService extends ChangeNotifier {
       return count;
     } catch (_) {
       return 0;
+    }
+  }
+
+  Future<List<VaultTrashEntry>> listTrashItems() async {
+    try {
+      final raw = await _channel.invokeListMethod<dynamic>('listTrashItems');
+      if (raw == null) return [];
+      return raw
+          .map((e) =>
+              VaultTrashEntry.fromMap(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<int> restoreTrashItems(List<String> ids) async {
+    if (ids.isEmpty) return 0;
+    try {
+      final count = await _channel.invokeMethod<int>(
+            'restoreTrashItems',
+            {'ids': ids},
+          ) ??
+          0;
+      await loadItems();
+      return count;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<({int deletedCount, int freedBytes})> emptyTrash(
+      [List<String>? ids]) async {
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'emptyTrash',
+        {'ids': ids},
+      );
+      final count = (res?['deletedCount'] as num?)?.toInt() ?? 0;
+      final freed = (res?['freedBytes'] as num?)?.toInt() ?? 0;
+      await refreshSourcesAndStatus();
+      return (deletedCount: count, freedBytes: freed);
+    } catch (_) {
+      return (deletedCount: 0, freedBytes: 0);
     }
   }
 
