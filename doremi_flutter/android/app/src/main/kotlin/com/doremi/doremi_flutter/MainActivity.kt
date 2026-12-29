@@ -53,10 +53,12 @@ class MainActivity : FlutterActivity() {
     private val deviceChannelName = "com.doremi.doremi_flutter/device"
     private val whatsappChannelName = "com.doremi.doremi_flutter/whatsapp_vault"
     private val socialChannelName = "com.doremi.doremi_flutter/social_vault"
+    private val deepMediaChannelName = "com.doremi.doremi_flutter/deep_media"
     private val thumbExecutor = Executors.newFixedThreadPool(2)
     private lateinit var mediaScanner: DeviceMediaScanner
     private lateinit var whatsappVault: WhatsAppVaultManager
     private lateinit var socialVault: SocialVaultManager
+    private lateinit var deepMedia: DeepMediaManager
     private var pendingAction: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,7 +82,13 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         whatsappVault = WhatsAppVaultManager(this)
         socialVault = SocialVaultManager(this)
+        deepMedia = DeepMediaManager(this)
         mediaScanner = DeviceMediaScanner(this, thumbExecutor)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, deepMediaChannelName)
+            .setMethodCallHandler { call, result ->
+                if (!deepMedia.handle(call, result) { runOnUiThread(it) }) result.notImplemented()
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, socialChannelName)
             .setMethodCallHandler { call, result ->

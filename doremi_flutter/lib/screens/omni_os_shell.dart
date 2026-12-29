@@ -16,6 +16,7 @@ import 'tools/app_activity_log_screen.dart';
 import 'tools/calculator_screen.dart';
 import 'tools/calendar_screen.dart';
 import 'tools/contacts_dialer_screen.dart';
+import 'tools/deep_media_screen.dart';
 import 'tools/file_doc_reader_screen.dart';
 import 'tools/folder_explorer_screen.dart';
 import 'tools/issue_queue_screen.dart';
@@ -236,6 +237,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
       'whatsapp' => const WhatsAppVaultScreen(),
       'telegram' => const TelegramVaultScreen(),
       'snapchat' => const SnapchatVaultScreen(),
+      'deep_media' => const DeepMediaScreen(),
       _ => null,
     };
     if (screen != null) {
@@ -816,6 +818,35 @@ class _OmniOsShellState extends State<OmniOsShell> {
       children: [
         _sectionLabel('SOCIAL VAULTS'),
         _buildSocialVaultsGroup(),
+
+        _sectionLabel('HIDDEN & EXTRA STORAGE', color: AppColors.gwenCyan),
+        Card(
+          margin: EdgeInsets.zero,
+          child: ListTile(
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            leading: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: AppColors.gwenCyan.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.radar, color: AppColors.gwenCyan, size: 22),
+            ),
+            title: const Text(
+              'Hidden & Extra Media',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+            ),
+            subtitle: const Text(
+              'Recyclers, thumbnails, Instagram, Xender, Albums & extra folders — separate from social vaults',
+              style: TextStyle(fontSize: 11.5, color: Colors.white60),
+            ),
+            trailing:
+                const Icon(Icons.chevron_right, size: 20, color: Colors.white38),
+            onTap: () => _push(const DeepMediaScreen()),
+          ),
+        ),
 
         _sectionLabel('PHONE MEDIA'),
         Row(
