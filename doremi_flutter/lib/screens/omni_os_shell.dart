@@ -26,6 +26,10 @@ import 'tools/theme_studio_screen.dart';
 import 'tools/trash_bin_screen.dart';
 import 'tools/whatsapp_vault_screen.dart';
 
+part "shell/schedule_tab_part.dart";
+part "shell/settings_tab_part.dart";
+
+
 class OmniOsShell extends StatefulWidget {
   const OmniOsShell({super.key});
 
@@ -34,6 +38,8 @@ class OmniOsShell extends StatefulWidget {
 }
 
 class _OmniOsShellState extends State<OmniOsShell> {
+  void _refresh([VoidCallback? fn]) => setState(fn ?? () {});
+
   static const _widgetChannel =
       MethodChannel('com.doremi.doremi_flutter/widget');
   static const _deviceChannel =
@@ -41,9 +47,12 @@ class _OmniOsShellState extends State<OmniOsShell> {
 
   final MobileAssistantService _service = MobileAssistantService();
   final ThemeManager _themeMgr = ThemeManager();
+  final WhatsAppVaultService _waVault = WhatsAppVaultService();
+  final SocialVaultService _socialVault = SocialVaultService();
   int _tabIndex = 0;
-  String _settingsCat = 'All'; // All, UI, Recorder, Perms, System
+  String _settingsCat = 'All'; // All, Vaults, UI, Recorder, Perms, System
   bool _bgRecActive = false;
+  bool _showDiagDetails = false;
 
   Map<String, bool> _permStatus = {};
   bool _hasAllFiles = false;
@@ -55,11 +64,13 @@ class _OmniOsShellState extends State<OmniOsShell> {
     _service.initialize().then((_) => _initWidgetChannel());
     _service.addListener(_onUpdate);
     _themeMgr.addListener(_onUpdate);
+    _waVault.addListener(_onUpdate);
+    _socialVault.addListener(_onUpdate);
     _checkPermissions();
     _syncBgRecorderState();
     _archiveRecentCallLogsOnStartup();
-    WhatsAppVaultService().autoSyncIfEnabled();
-    SocialVaultService().autoSyncIfEnabled();
+    _waVault.autoSyncIfEnabled();
+    _socialVault.autoSyncIfEnabled();
   }
 
   Future<void> _archiveRecentCallLogsOnStartup() async {
@@ -105,6 +116,8 @@ class _OmniOsShellState extends State<OmniOsShell> {
   void dispose() {
     _service.removeListener(_onUpdate);
     _themeMgr.removeListener(_onUpdate);
+    _waVault.removeListener(_onUpdate);
+    _socialVault.removeListener(_onUpdate);
     super.dispose();
   }
 
@@ -221,7 +234,8 @@ class _OmniOsShellState extends State<OmniOsShell> {
       'translator' => const OfflineTranslatorScreen(),
       'sos' => const QuickAlertScreen(),
       'whatsapp' => const WhatsAppVaultScreen(),
-      'social' => const SocialVaultScreen(),
+      'telegram' => const TelegramVaultScreen(),
+      'snapchat' => const SnapchatVaultScreen(),
       _ => null,
     };
     if (screen != null) {
@@ -288,29 +302,37 @@ class _OmniOsShellState extends State<OmniOsShell> {
       ),
       body: Column(
         children: [
-          if (missingCount > 0)
-            Material(
-              color: Colors.amber.withValues(alpha: 0.14),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                child: Row(
-                  children: [
-                    const Icon(Icons.warning_amber_rounded,
-                        color: Colors.amber, size: 18),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '$missingCount permissions needed for full phone scanning',
-                        style: const TextStyle(fontSize: 12),
-                      ),
+          if (missingCount > 0 && (_tabIndex == 0 || _tabIndex == 3))
+            Container(
+              margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.amber.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.amber.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.shield_outlined,
+                      color: Colors.amber, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '$missingCount permission${missingCount == 1 ? '' : 's'} pending for full backup',
+                      style: const TextStyle(fontSize: 12),
                     ),
-                    TextButton(
-                      onPressed: _grantAllPermissions,
-                      child: const Text('Grant Now'),
+                  ),
+                  FilledButton.tonal(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.amber.withValues(alpha: 0.22),
+                      foregroundColor: Colors.amber,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      visualDensity: VisualDensity.compact,
                     ),
-                  ],
-                ),
+                    onPressed: _grantAllPermissions,
+                    child: const Text('Grant', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
               ),
             ),
           if (_service.pendingCommand != null)
@@ -382,10 +404,154 @@ class _OmniOsShellState extends State<OmniOsShell> {
           if (i == 3) _syncBgRecorderState();
         },
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.folder_copy), label: 'Files & Media'),
-          NavigationDestination(icon: Icon(Icons.event_note), label: 'Schedule'),
-          NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),
+          NavigationDestination(
+            icon: Icon(Icons.dashboard_outlined),
+            selectedIcon: Icon(Icons.dashboard),
+            label: 'Home',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.folder_copy_outlined),
+            selectedIcon: Icon(Icons.folder_copy),
+            label: 'Vaults & Media',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.event_note_outlined),
+            selectedIcon: Icon(Icons.event_note),
+            label: 'Schedule',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings),
+            label: 'Settings',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionLabel(String text, {Color? color}) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 11,
+            letterSpacing: 1.15,
+            fontWeight: FontWeight.bold,
+            color: color ?? _themeMgr.current.secondary,
+          ),
+        ),
+      );
+
+  Widget _buildVaultRow({
+    required Widget icon,
+    required String title,
+    required String subtitle,
+    required int keptSafe,
+    required bool syncing,
+    required Color accent,
+    required VoidCallback onTap,
+  }) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+      leading: icon,
+      title: Text(
+        title,
+        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+      ),
+      subtitle: Text(
+        syncing ? 'Syncing...' : subtitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 11.5, color: Colors.white54),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (syncing)
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+            )
+          else if (keptSafe > 0)
+            Container(
+              margin: const EdgeInsets.only(right: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.amber.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '$keptSafe safe',
+                style: const TextStyle(
+                  fontSize: 10,
+                  color: Colors.amber,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          const Icon(Icons.chevron_right, size: 20, color: Colors.white38),
+        ],
+      ),
+      onTap: onTap,
+    );
+  }
+
+  Widget _buildSocialVaultsGroup() {
+    int tgCount = 0;
+    int tgBytes = 0;
+    int tgSafe = 0;
+    int snapCount = 0;
+    int snapBytes = 0;
+    int snapSafe = 0;
+    for (final item in _socialVault.items) {
+      if (item.isSnapchat) {
+        snapCount++;
+        snapBytes += item.size;
+        if (!item.sourceExists) snapSafe++;
+      } else {
+        tgCount++;
+        tgBytes += item.size;
+        if (!item.sourceExists) tgSafe++;
+      }
+    }
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Column(
+        children: [
+          _buildVaultRow(
+            icon: const WhatsAppIcon(size: 36),
+            title: 'WhatsApp Vault',
+            subtitle:
+                '${_waVault.items.length} files • ${WhatsAppVaultService.formatBytes(_waVault.totalBytes)}',
+            keptSafe: _waVault.removedFromWaCount,
+            syncing: _waVault.isSyncing,
+            accent: WhatsAppIcon.brandGreen,
+            onTap: () => _push(const WhatsAppVaultScreen()),
+          ),
+          const Divider(height: 1, indent: 64),
+          _buildVaultRow(
+            icon: const TelegramIcon(size: 36),
+            title: 'Telegram Vault',
+            subtitle:
+                '$tgCount files • ${SocialVaultService.formatBytes(tgBytes)}',
+            keptSafe: tgSafe,
+            syncing: _socialVault.isSyncing,
+            accent: TelegramIcon.brandBlue,
+            onTap: () => _push(const TelegramVaultScreen()),
+          ),
+          const Divider(height: 1, indent: 64),
+          _buildVaultRow(
+            icon: const SnapchatIcon(size: 36),
+            title: 'Snapchat Vault',
+            subtitle:
+                '$snapCount files • ${SocialVaultService.formatBytes(snapBytes)}',
+            keptSafe: snapSafe,
+            syncing: _socialVault.isSyncing,
+            accent: const Color(0xFFFFDE00),
+            onTap: () => _push(const SnapchatVaultScreen()),
+          ),
         ],
       ),
     );
@@ -394,22 +560,26 @@ class _OmniOsShellState extends State<OmniOsShell> {
   Widget _buildHomeDashboard() {
     final radius = _themeMgr.cardRadius;
     final preset = _themeMgr.current;
-    final tiles = [
-      ('WhatsApp Vault', Icons.chat, WhatsAppIcon.brandGreen, const WhatsAppVaultScreen(), 'wa'),
-      ('Telegram & Snap', Icons.send, TelegramIcon.brandBlue, const SocialVaultScreen(), 'social'),
-      ('Contacts & Call Rec', Icons.call, AppColors.gwenEmerald, const ContactsDialerScreen(), ''),
-      ('Gujarati Calendar', Icons.calendar_month, AppColors.gwenPink, const GujaratiEnglishCalendarScreen(), ''),
-      ('Clock & Timer', Icons.timer, AppColors.gwenCyan, const ClockToolsScreen(), ''),
-      ('Calculator', Icons.calculate, AppColors.gwenEmerald, const CalculatorScreen(), ''),
-      ('Offline Translator', Icons.translate, Colors.lightBlueAccent, const OfflineTranslatorScreen(), ''),
-      ('Wi-Fi & Bluetooth', Icons.wifi, AppColors.gwenCyan, const ConnectivityManagerScreen(), ''),
-      ('Cleaner & Security', Icons.cleaning_services, Colors.tealAccent, const SecurityCleanerScreen(), ''),
-      ('Quick Alert SOS', Icons.warning_amber, Colors.orangeAccent, const QuickAlertScreen(), ''),
+    final tools = [
+      ('Contacts & Calls', Icons.call, AppColors.gwenEmerald, const ContactsDialerScreen()),
+      ('Gujarati Calendar', Icons.calendar_month, AppColors.gwenPink, const GujaratiEnglishCalendarScreen()),
+      ('Clock & Timer', Icons.timer, AppColors.gwenCyan, const ClockToolsScreen()),
+      ('Calculator', Icons.calculate, AppColors.gwenEmerald, const CalculatorScreen()),
+      ('Translator', Icons.translate, Colors.lightBlueAccent, const OfflineTranslatorScreen()),
+      ('Wi-Fi & BT', Icons.wifi, AppColors.gwenCyan, const ConnectivityManagerScreen()),
+      ('Cleaner & Sec', Icons.cleaning_services, Colors.tealAccent, const SecurityCleanerScreen()),
+      ('Quick SOS', Icons.warning_amber, Colors.orangeAccent, const QuickAlertScreen()),
     ];
 
+    final passedCount = _service.diagnostics.where((d) => d.passed).length;
+    final totalDiag = _service.diagnostics.length;
+    final totalVaultFiles = _waVault.items.length + _socialVault.items.length;
+    final totalVaultBytes = _waVault.totalBytes + _socialVault.totalBytes;
+
     return ListView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
       children: [
+        // 1. Compact Status Hero Card
         Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular((radius + 4).clamp(6.0, 28.0)),
@@ -422,11 +592,11 @@ class _OmniOsShellState extends State<OmniOsShell> {
               end: Alignment.bottomRight,
             ),
             border: Border.all(
-              color: preset.primary.withValues(alpha: 0.35),
-              width: 1.2,
+              color: preset.primary.withValues(alpha: 0.32),
+              width: 1.1,
             ),
           ),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(15),
           child: Column(
             children: [
               Row(
@@ -438,7 +608,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Icon(Icons.health_and_safety,
-                        color: preset.accent, size: 28),
+                        color: preset.accent, size: 26),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -449,20 +619,26 @@ class _OmniOsShellState extends State<OmniOsShell> {
                             style: const TextStyle(
                                 fontWeight: FontWeight.bold, fontSize: 16)),
                         Text(
-                          _service.diagnostics.isEmpty
-                              ? 'Battery ${_service.batteryLevel}% (${_service.batteryState.name})'
-                              : '${_service.diagnostics.where((d) => d.passed).length}/${_service.diagnostics.length} hardware checks healthy',
+                          totalVaultFiles > 0
+                              ? '$totalVaultFiles files protected (${WhatsAppVaultService.formatBytes(totalVaultBytes)})'
+                              : 'Battery ${_service.batteryLevel}% (${_service.batteryState.name})',
                           style: const TextStyle(
-                              fontSize: 12, color: Colors.white70),
+                              fontSize: 11.5, color: Colors.white70),
                         ),
                       ],
                     ),
                   ),
                   FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
                     onPressed: _service.isRunningDiagnostics
                         ? null
-                        : _service.runDiagnostics,
-                    icon: const Icon(Icons.radar, size: 16),
+                        : () {
+                            setState(() => _showDiagDetails = true);
+                            _service.runDiagnostics();
+                          },
+                    icon: const Icon(Icons.radar, size: 15),
                     label: Text(_service.isRunningDiagnostics ? '...' : 'Scan'),
                   ),
                 ],
@@ -475,50 +651,93 @@ class _OmniOsShellState extends State<OmniOsShell> {
                   borderRadius: BorderRadius.circular(6),
                   child: LinearProgressIndicator(
                     value: (_service.batteryLevel / 100.0).clamp(0.0, 1.0),
-                    minHeight: 5,
+                    minHeight: 4.5,
                     backgroundColor: Colors.white12,
                   ),
                 ),
+              if (totalDiag > 0) ...[
+                const SizedBox(height: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () =>
+                      setState(() => _showDiagDetails = !_showDiagDetails),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        Icon(
+                          passedCount == totalDiag
+                              ? Icons.check_circle
+                              : Icons.error_outline,
+                          size: 15,
+                          color: passedCount == totalDiag
+                              ? AppColors.gwenEmerald
+                              : Colors.amber,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '$passedCount/$totalDiag hardware checks healthy',
+                          style: const TextStyle(
+                              fontSize: 11.5, color: Colors.white70),
+                        ),
+                        const Spacer(),
+                        Icon(
+                          _showDiagDetails
+                              ? Icons.expand_less
+                              : Icons.expand_more,
+                          size: 18,
+                          color: Colors.white54,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_showDiagDetails)
+                  ..._service.diagnostics.map(
+                    (d) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        d.passed ? Icons.check_circle : Icons.error,
+                        size: 16,
+                        color:
+                            d.passed ? AppColors.gwenEmerald : Colors.redAccent,
+                      ),
+                      title: Text(d.name, style: const TextStyle(fontSize: 12.5)),
+                      subtitle:
+                          Text(d.detail, style: const TextStyle(fontSize: 10.5)),
+                    ),
+                  ),
+              ],
             ],
           ),
         ),
-        if (_service.diagnostics.isNotEmpty)
-          ..._service.diagnostics.map(
-            (d) => ListTile(
-              dense: true,
-              leading: Icon(
-                d.passed ? Icons.check_circle : Icons.error,
-                size: 18,
-                color: d.passed ? AppColors.gwenEmerald : Colors.redAccent,
-              ),
-              title: Text(d.name, style: const TextStyle(fontSize: 13)),
-              subtitle: Text(d.detail, style: const TextStyle(fontSize: 11)),
-            ),
-          ),
-        const SizedBox(height: 12),
+
+        // 2. Clean Grouped Social Vaults (WhatsApp, Telegram, Snapchat separate!)
+        _sectionLabel('SOCIAL VAULTS'),
+        _buildSocialVaultsGroup(),
+
+        // 3. Quick Utilities
+        _sectionLabel('QUICK UTILITIES'),
         if (_themeMgr.useListLayout)
           ListView.separated(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            itemCount: tiles.length,
+            itemCount: tools.length,
             separatorBuilder: (_, _) => const SizedBox(height: 8),
             itemBuilder: (context, idx) {
-              final (title, icon, color, screen, badge) = tiles[idx];
+              final (title, icon, color, screen) = tools[idx];
               return Card(
                 margin: EdgeInsets.zero,
                 child: ListTile(
-                  leading: badge == 'wa'
-                      ? const WhatsAppIcon(size: 38)
-                      : badge == 'social'
-                          ? const TelegramSnapBadge(size: 34)
-                          : CircleAvatar(
-                              backgroundColor: color.withValues(alpha: 0.16),
-                              child: Icon(icon, color: color, size: 22),
-                            ),
+                  leading: CircleAvatar(
+                    backgroundColor: color.withValues(alpha: 0.16),
+                    child: Icon(icon, color: color, size: 21),
+                  ),
                   title: Text(title,
                       style: const TextStyle(
-                          fontWeight: FontWeight.w600, fontSize: 14)),
-                  trailing: const Icon(Icons.chevron_right, size: 20),
+                          fontWeight: FontWeight.w600, fontSize: 13.5)),
+                  trailing: const Icon(Icons.chevron_right, size: 19),
                   onTap: () => _push(screen),
                 ),
               );
@@ -528,38 +747,45 @@ class _OmniOsShellState extends State<OmniOsShell> {
           GridView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            itemCount: tiles.length,
+            itemCount: tools.length,
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 2,
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
-              childAspectRatio: 1.7,
+              childAspectRatio: 2.15,
             ),
             itemBuilder: (context, idx) {
-              final (title, icon, color, screen, badge) = tiles[idx];
+              final (title, icon, color, screen) = tools[idx];
               return InkWell(
                 onTap: () => _push(screen),
                 borderRadius: BorderRadius.circular(radius),
                 child: Container(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
                   decoration: BoxDecoration(
                     color: _themeMgr.current.surface,
                     borderRadius: BorderRadius.circular(radius),
-                    border: Border.all(color: color.withValues(alpha: 0.3)),
+                    border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.06)),
                   ),
                   child: Row(
                     children: [
-                      if (badge == 'wa')
-                        const WhatsAppIcon(size: 30)
-                      else if (badge == 'social')
-                        const TelegramSnapBadge(size: 28)
-                      else
-                        Icon(icon, color: color, size: 26),
+                      Container(
+                        padding: const EdgeInsets.all(7),
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(icon, color: color, size: 20),
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: Text(title,
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w600, fontSize: 13)),
+                        child: Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 12.5),
+                        ),
                       ),
                     ],
                   ),
@@ -572,808 +798,88 @@ class _OmniOsShellState extends State<OmniOsShell> {
   }
 
   Widget _buildMediaFilesHub() {
-    final items = [
-      ('WhatsApp Vault (Permanent Backup)', 'Statuses, profile pics, stickers & all folders kept safe even after WA delete', Icons.chat, WhatsAppIcon.brandGreen, const WhatsAppVaultScreen(), 'wa'),
-      ('Telegram & Snap Vault', 'Videos, images, GIFs, stickers & files from Telegram and Snapchat', Icons.send, TelegramIcon.brandBlue, const SocialVaultScreen(), 'social'),
-      ('Direct Folder Explorer', 'Browse phone folders, sort by date ↑↓ & format', Icons.folder_open, AppColors.gwenCyan, const FolderExplorerScreen(), ''),
-      ('Photos Only', 'JPG, PNG, WEBP, HEIC with 100x lossless zoom', Icons.photo_library, AppColors.gwenPink, const MediaCameraScreen(initialTab: 0), ''),
-      ('Audio & Recordings', 'MP3, M4A, WAV, AAC, FLAC with 7 UI views', Icons.library_music, Colors.purpleAccent, const MediaCameraScreen(initialTab: 1), ''),
-      ('Videos Only', 'MP4, MKV, MOV, WEBM high-res player', Icons.video_library, Colors.deepOrangeAccent, const MediaCameraScreen(initialTab: 2), ''),
-      ('PDF Documents Only', 'View & read all PDF files cleanly', Icons.picture_as_pdf, Colors.redAccent, const FileDocReaderScreen(initialMode: 'pdf'), ''),
-      ('ZIP & Archives Only', 'Browse & extract ZIP, RAR, 7Z archives', Icons.folder_zip, Colors.amber, const FileDocReaderScreen(initialMode: 'zip'), ''),
-      ('Office & Text Docs', 'DOCX, PPTX, TXT, CSV, JSON & APK', Icons.description, AppColors.gwenCyan, const FileDocReaderScreen(initialMode: 'doc'), ''),
+    final radius = _themeMgr.cardRadius;
+    final mediaQuick = [
+      ('Photos', Icons.photo_library, AppColors.gwenPink, const MediaCameraScreen(initialTab: 0)),
+      ('Videos', Icons.video_library, Colors.deepOrangeAccent, const MediaCameraScreen(initialTab: 2)),
+      ('Audio', Icons.library_music, Colors.purpleAccent, const MediaCameraScreen(initialTab: 1)),
+    ];
+    final docItems = [
+      ('Direct Folder Explorer', 'Browse phone folders, sort by date ↑↓ & format', Icons.folder_open, AppColors.gwenCyan, const FolderExplorerScreen()),
+      ('PDF Documents', 'View & read all PDF files cleanly', Icons.picture_as_pdf, Colors.redAccent, const FileDocReaderScreen(initialMode: 'pdf')),
+      ('ZIP & Archives', 'Browse & extract ZIP, RAR, 7Z & Snapchat exports', Icons.folder_zip, Colors.amber, const FileDocReaderScreen(initialMode: 'zip')),
+      ('Office & Text Docs', 'DOCX, PPTX, TXT, CSV, JSON & APK', Icons.description, AppColors.gwenCyan, const FileDocReaderScreen(initialMode: 'doc')),
     ];
 
-    return ListView.builder(
-      padding: const EdgeInsets.all(14),
-      itemCount: items.length,
-      itemBuilder: (context, idx) {
-        final (title, sub, icon, color, screen, badge) = items[idx];
-        return Card(
-          margin: const EdgeInsets.only(bottom: 10),
-          child: ListTile(
-            leading: badge == 'wa'
-                ? const WhatsAppIcon(size: 40)
-                : badge == 'social'
-                    ? const TelegramSnapBadge(size: 36)
-                    : CircleAvatar(
-                        backgroundColor: color.withValues(alpha: 0.18),
-                        child: Icon(icon, color: color),
-                      ),
-            title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: Text(sub, style: const TextStyle(fontSize: 12)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _push(screen),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildScheduleTab() {
     return ListView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
       children: [
+        _sectionLabel('SOCIAL VAULTS'),
+        _buildSocialVaultsGroup(),
+
+        _sectionLabel('PHONE MEDIA'),
         Row(
           children: [
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: _showAddAlarmDialog,
-                icon: const Icon(Icons.add_alarm),
-                label: const Text('Add Alarm'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: FilledButton.tonalIcon(
-                onPressed: _showAddNoteDialog,
-                icon: const Icon(Icons.note_add),
-                label: const Text('Add Note'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Text('Alarms (${_service.alarms.length})',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-        const SizedBox(height: 6),
-        if (_service.alarms.isEmpty)
-          const Text('No alarms set.', style: TextStyle(color: Colors.white54))
-        else
-          ..._service.alarms.map((a) => Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  title: Text(a.formattedTime,
-                      style: const TextStyle(
-                          fontSize: 22, fontWeight: FontWeight.bold)),
-                  subtitle: Text(a.label),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Switch(
-                          value: a.enabled,
-                          onChanged: (_) => _service.toggleAlarm(a.id)),
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline,
-                            color: Colors.redAccent),
-                        onPressed: () async {
-                          final ok = await AppUi.confirmDialog(
-                            context,
-                            title: 'Delete Alarm?',
-                            message: 'Delete ${a.formattedTime}?',
-                            confirmText: 'Delete',
-                            isDestructive: true,
-                          );
-                          if (!ok || !mounted) return;
-                          await _service.deleteAlarm(a.id);
-                          if (!mounted) return;
-                          AppUi.showSnack(context, 'Alarm deleted',
-                              actionLabel: 'Restore',
-                              onAction: () => _service.restoreAlarm(a.id));
-                        },
+            for (int i = 0; i < mediaQuick.length; i++) ...[
+              if (i > 0) const SizedBox(width: 10),
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(radius),
+                  onTap: () => _push(mediaQuick[i].$4),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    decoration: BoxDecoration(
+                      color: _themeMgr.current.surface,
+                      borderRadius: BorderRadius.circular(radius),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.06),
                       ),
-                    ],
-                  ),
-                ),
-              )),
-        const SizedBox(height: 16),
-        Text('Notes & Reminders (${_service.notes.length})',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-        const SizedBox(height: 6),
-        if (_service.notes.isEmpty)
-          const Text('No notes saved.', style: TextStyle(color: Colors.white54))
-        else
-          ..._service.notes.map((n) => Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  leading: Checkbox(
-                    value: n.isDone,
-                    onChanged: (_) => _service.toggleNoteDone(n.id),
-                  ),
-                  title: Text(n.text,
-                      style: TextStyle(
-                          decoration:
-                              n.isDone ? TextDecoration.lineThrough : null)),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.delete_outline,
-                        color: Colors.redAccent),
-                    onPressed: () async {
-                      final ok = await AppUi.confirmDialog(
-                        context,
-                        title: 'Delete Note?',
-                        message: 'Move note to Trash?',
-                        confirmText: 'Delete',
-                        isDestructive: true,
-                      );
-                      if (!ok || !mounted) return;
-                      await _service.deleteNote(n.id);
-                      if (!mounted) return;
-                      AppUi.showSnack(context, 'Note deleted',
-                          actionLabel: 'Restore',
-                          onAction: () => _service.restoreNote(n.id));
-                    },
-                  ),
-                ),
-              )),
-      ],
-    );
-  }
-
-  Widget _buildSystemTab() {
-    final activePreset = _themeMgr.current;
-    final viewMode = MediaViewMode.values[_themeMgr.mediaViewIndex.clamp(0, 6)];
-    final showAll = _settingsCat == 'All';
-    final showUi = showAll || _settingsCat == 'UI';
-    final showRec = showAll || _settingsCat == 'Recorder';
-    final showPerms = showAll || _settingsCat == 'Perms';
-    final showSys = showAll || _settingsCat == 'System';
-
-    final settingsCats = [
-      ('All', Icons.dashboard_customize),
-      ('UI', Icons.palette_outlined),
-      ('Recorder', Icons.mic),
-      ('Perms', Icons.verified_user_outlined),
-      ('System', Icons.tune),
-    ];
-
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: [
-        // 1. Flagship Settings Header Card
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            borderRadius:
-                BorderRadius.circular((_themeMgr.cardRadius + 4).clamp(6.0, 28.0)),
-            gradient: LinearGradient(
-              colors: [
-                activePreset.surface,
-                activePreset.primary.withValues(alpha: 0.16),
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            border: Border.all(
-              color: activePreset.primary.withValues(alpha: 0.35),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  CircleAvatar(
-                    radius: 22,
-                    backgroundColor: activePreset.primary.withValues(alpha: 0.2),
-                    child: Icon(Icons.settings_suggest,
-                        color: activePreset.primary, size: 24),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
+                    ),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${_themeMgr.appName} Control Center',
-                            style: const TextStyle(
-                                fontWeight: FontWeight.bold, fontSize: 16)),
+                        Icon(mediaQuick[i].$2,
+                            color: mediaQuick[i].$3, size: 28),
+                        const SizedBox(height: 6),
                         Text(
-                          '${activePreset.name} • ${viewMode.label} • ${(_themeMgr.fontScale * 100).round()}% Font',
+                          mediaQuick[i].$1,
                           style: const TextStyle(
-                              fontSize: 11.5, color: Colors.white70),
+                              fontWeight: FontWeight.w600, fontSize: 12.5),
                         ),
                       ],
                     ),
                   ),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: activePreset.accent.withValues(alpha: 0.18),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text('v2.6.0',
-                        style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: activePreset.accent)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 36,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: settingsCats.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 6),
-                  itemBuilder: (_, idx) {
-                    final (label, icon) = settingsCats[idx];
-                    final selected = _settingsCat == label;
-                    return ChoiceChip(
-                      avatar: Icon(icon, size: 14),
-                      label: Text(label, style: const TextStyle(fontSize: 11.5)),
-                      selected: selected,
-                      onSelected: (_) => setState(() => _settingsCat = label),
-                    );
-                  },
                 ),
               ),
             ],
-          ),
+          ],
         ),
-        const SizedBox(height: 12),
 
-        // 2. UI Mode, Quick Themes & Default 7-Format View Mode
-        if (showUi) ...[
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 6),
-            child: Text('APPEARANCE & 7-MODE UI STYLE',
-                style: TextStyle(
-                    fontSize: 11,
-                    letterSpacing: 1.1,
-                    fontWeight: FontWeight.bold,
-                    color: activePreset.secondary)),
-          ),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: Text('Quick Theme Palette (20 Presets)',
-                            style: TextStyle(
-                                fontWeight: FontWeight.bold, fontSize: 13.5)),
-                      ),
-                      TextButton.icon(
-                        icon: const Icon(Icons.open_in_new, size: 15),
-                        label: const Text('Full Studio'),
-                        onPressed: () => _push(const ThemeStudioScreen()),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    height: 38,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: ThemeManager.presets.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 8),
-                      itemBuilder: (_, idx) {
-                        final p = ThemeManager.presets[idx];
-                        final sel = _themeMgr.themeIndex == idx;
-                        return InkWell(
-                          borderRadius: BorderRadius.circular(20),
-                          onTap: () => _themeMgr.setThemeIndex(idx),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: p.surface,
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: sel ? p.primary : Colors.white24,
-                                width: sel ? 2 : 1,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                CircleAvatar(
-                                    radius: 7, backgroundColor: p.primary),
-                                const SizedBox(width: 6),
-                                Text(p.name,
-                                    style: const TextStyle(fontSize: 11.5)),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text('UI Card Style & Dashboard Mode',
-                      style:
-                          TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('Sharp (6px)',
-                            style: TextStyle(fontSize: 11)),
-                        selected: _themeMgr.cardRadius <= 8,
-                        onSelected: (_) => _themeMgr.setCardRadius(6.0),
-                      ),
-                      ChoiceChip(
-                        label: const Text('Rounded (14px)',
-                            style: TextStyle(fontSize: 11)),
-                        selected: _themeMgr.cardRadius > 8 &&
-                            _themeMgr.cardRadius < 20,
-                        onSelected: (_) => _themeMgr.setCardRadius(14.0),
-                      ),
-                      ChoiceChip(
-                        label: const Text('Pill (24px)',
-                            style: TextStyle(fontSize: 11)),
-                        selected: _themeMgr.cardRadius >= 20,
-                        onSelected: (_) => _themeMgr.setCardRadius(24.0),
-                      ),
-                      ChoiceChip(
-                        avatar: const Icon(Icons.grid_view, size: 14),
-                        label: const Text('Grid Home',
-                            style: TextStyle(fontSize: 11)),
-                        selected: !_themeMgr.useListLayout,
-                        onSelected: (_) => _themeMgr.setUseListLayout(false),
-                      ),
-                      ChoiceChip(
-                        avatar: const Icon(Icons.view_list, size: 14),
-                        label: const Text('List Home',
-                            style: TextStyle(fontSize: 11)),
-                        selected: _themeMgr.useListLayout,
-                        onSelected: (_) => _themeMgr.setUseListLayout(true),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  const Text('Default Media & File View Style (7 Modes)',
-                      style:
-                          TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: MediaViewMode.values
-                        .map(
-                          (m) => ChoiceChip(
-                            avatar: Icon(m.icon, size: 14),
-                            label: Text(m.label,
-                                style: const TextStyle(fontSize: 11)),
-                            selected: _themeMgr.mediaViewIndex == m.index,
-                            onSelected: (_) =>
-                                _themeMgr.setMediaViewIndex(m.index),
-                          ),
-                        )
-                        .toList(),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
-
-        // 3. Background Audio / Call Recording & Widget Control
-        if (showRec) ...[
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 6),
-            child: Text('BACKGROUND RECORDER & CALL HISTORY',
-                style: TextStyle(
-                    fontSize: 11,
-                    letterSpacing: 1.1,
-                    fontWeight: FontWeight.bold,
-                    color: activePreset.secondary)),
-          ),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        _bgRecActive
-                            ? Icons.fiber_manual_record
-                            : Icons.mic_none,
-                        color:
-                            _bgRecActive ? Colors.redAccent : AppColors.gwenCyan,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _bgRecActive
-                                  ? 'Background Recording Active'
-                                  : 'Persistent Audio Recorder (Foreground Service)',
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold, fontSize: 13.5),
-                            ),
-                            const Text(
-                              'Runs with notification even after closing the app; auto-links recordings in Call History.',
-                              style:
-                                  TextStyle(fontSize: 11, color: Colors.white60),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          style: _bgRecActive
-                              ? FilledButton.styleFrom(
-                                  backgroundColor: Colors.redAccent)
-                              : null,
-                          icon: Icon(_bgRecActive ? Icons.stop : Icons.mic,
-                              size: 16),
-                          label: Text(_bgRecActive
-                              ? 'Stop & Save'
-                              : 'Start Bg Rec'),
-                          onPressed: () async {
-                            if (_bgRecActive) {
-                              await _deviceChannel
-                                  .invokeMethod('stopBackgroundRecording');
-                            } else {
-                              await [
-                                Permission.microphone,
-                                Permission.notification
-                              ].request();
-                              await _deviceChannel.invokeMethod(
-                                  'startBackgroundRecording',
-                                  {'tag': 'BgAudio'});
-                            }
-                            await _syncBgRecorderState();
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          icon: const Icon(Icons.history, size: 16),
-                          label: const Text('Call History'),
-                          onPressed: () =>
-                              _push(const ContactsDialerScreen()),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
-
-        if (showPerms) ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: Text('Permissions Audit',
-                            style: TextStyle(
-                                fontWeight: FontWeight.bold, fontSize: 15)),
-                      ),
-                      FilledButton(
-                        onPressed: _grantAllPermissions,
-                        child: const Text('Grant All'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      ..._permStatus.entries.map((e) => Chip(
-                            avatar: Icon(
-                              e.value ? Icons.check_circle : Icons.cancel,
-                              size: 16,
-                              color: e.value
-                                  ? AppColors.gwenEmerald
-                                  : Colors.redAccent,
-                            ),
-                            label: Text(e.key,
-                                style: const TextStyle(fontSize: 12)),
-                          )),
-                      Chip(
-                        avatar: Icon(
-                          _hasAllFiles ? Icons.check_circle : Icons.cancel,
-                          size: 16,
-                          color: _hasAllFiles
-                              ? AppColors.gwenEmerald
-                              : Colors.redAccent,
-                        ),
-                        label: const Text('All Files',
-                            style: TextStyle(fontSize: 12)),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
-
-        if (showSys) ...[
-          const Padding(
-            padding: EdgeInsets.only(left: 4, bottom: 6),
-            child: Text('WIDGET & QUICK ACCESS',
-                style: TextStyle(
-                    fontSize: 11,
-                    letterSpacing: 1.1,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.gwenCyan)),
-          ),
+        _sectionLabel('FILES & DOCUMENTS'),
         Card(
+          margin: EdgeInsets.zero,
           child: Column(
             children: [
-              ListTile(
-                leading: const Icon(Icons.widgets_outlined, color: AppColors.gwenPink),
-                title: const Text('Pin OmniOS Home Widget'),
-                subtitle: const Text('Battery, Check, Stop & Voice on desktop'),
-                trailing: FilledButton(
-                  onPressed: () async {
-                    final ok =
-                        await _widgetChannel.invokeMethod<bool>('pinWidget') ??
-                            false;
-                    if (mounted) {
-                      AppUi.showSnack(
-                          context,
-                          ok
-                              ? 'Confirm widget on Home Screen!'
-                              : 'Long press Home Screen -> Widgets -> OmniOS.');
-                    }
-                  },
-                  child: const Text('Pin'),
-                ),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.refresh, color: AppColors.gwenCyan),
-                title: const Text('Refresh Live Widget Now'),
-                trailing: TextButton(
-                  onPressed: () async {
-                    await _service.refreshHomeWidget();
-                    if (mounted) AppUi.showSnack(context, 'Widget refreshed!');
-                  },
-                  child: const Text('Refresh'),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        const Padding(
-          padding: EdgeInsets.only(left: 4, bottom: 6),
-          child: Text('VOICE & COMMAND ENGINE',
-              style: TextStyle(
-                  fontSize: 11,
-                  letterSpacing: 1.1,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.gwenCyan)),
-        ),
-        Card(
-          child: Column(
-            children: [
-              SwitchListTile(
-                title: const Text('Require Command Confirmation'),
-                subtitle: const Text('Ask Confirm / Reject before executing'),
-                value: _service.requireCommandConfirmation,
-                onChanged: _service.setRequireConfirmation,
-              ),
-              const Divider(height: 1),
-              SwitchListTile(
-                title: const Text('Mute All Voices'),
-                subtitle: const Text('Silence alarms, reminders & alerts'),
-                value: _service.isMuted,
-                onChanged: (_) => _service.toggleMute(),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.record_voice_over, color: AppColors.gwenPink),
-                title: const Text('Test Neural Female Voice'),
-                trailing: TextButton(
-                  onPressed: () =>
-                      _service.playVoiceClip('voices/doremi_check_done.mp3'),
-                  child: const Text('Play'),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        const Padding(
-          padding: EdgeInsets.only(left: 4, bottom: 6),
-          child: Text('BATTERY & CHARGING ALERTS',
-              style: TextStyle(
-                  fontSize: 11,
-                  letterSpacing: 1.1,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.gwenCyan)),
-        ),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+              for (int i = 0; i < docItems.length; i++) ...[
+                if (i > 0) const Divider(height: 1),
                 ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.battery_charging_full,
-                      color: AppColors.gwenEmerald),
-                  title: Text(
-                      'Battery: ${_service.batteryLevel}% (${_service.batteryState.name})'),
-                  trailing: TextButton(
-                    onPressed: _service.announceBatteryNow,
-                    child: const Text('Announce'),
+                  leading: CircleAvatar(
+                    backgroundColor: docItems[i].$4.withValues(alpha: 0.16),
+                    child: Icon(docItems[i].$3, color: docItems[i].$4, size: 20),
                   ),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Low Battery Voice Alert'),
-                  value: _service.lowBatteryAlertEnabled,
-                  onChanged: (v) =>
-                      _service.updateBatterySettings(lowAlert: v),
-                ),
-                Text(
-                  'Low Battery Threshold: ${_service.lowBatteryThreshold}%',
-                  style: const TextStyle(fontSize: 13),
-                ),
-                Slider(
-                  value: _service.lowBatteryThreshold.toDouble(),
-                  min: 10,
-                  max: 40,
-                  divisions: 6,
-                  label: '${_service.lowBatteryThreshold}%',
-                  onChanged: (v) =>
-                      _service.updateBatterySettings(threshold: v.round()),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Periodic Battery Update'),
-                  value: _service.periodicBatteryEnabled,
-                  onChanged: (v) =>
-                      _service.updateBatterySettings(periodicAlert: v),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  children: [15, 30, 60]
-                      .map((mins) => ChoiceChip(
-                            label: Text('$mins min'),
-                            selected: _service.periodicBatteryMinutes == mins,
-                            onSelected: (_) => _service.updateBatterySettings(
-                                intervalMinutes: mins),
-                          ))
-                      .toList(),
+                  title: Text(docItems[i].$1,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w600, fontSize: 14)),
+                  subtitle: Text(docItems[i].$2,
+                      style: const TextStyle(fontSize: 11.5)),
+                  trailing: const Icon(Icons.chevron_right, size: 20),
+                  onTap: () => _push(docItems[i].$5),
                 ),
               ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        const Padding(
-          padding: EdgeInsets.only(left: 4, bottom: 6),
-          child: Text('RECOVERY & LOGS',
-              style: TextStyle(
-                  fontSize: 11,
-                  letterSpacing: 1.1,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.gwenCyan)),
-        ),
-        Card(
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.delete_sweep_outlined, color: Colors.amber),
-                title: const Text('Trash / Recycle Bin'),
-                subtitle: const Text('Restore deleted Alarms, Notes, Accounts & Media'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _push(TrashBinScreen(service: _service)),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.history_toggle_off, color: AppColors.gwenCyan),
-                title: const Text('App & Background Activity Logs'),
-                subtitle: const Text('View which app opened & when'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _push(const AppActivityLogScreen()),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.bug_report_outlined, color: AppColors.gwenPink),
-                title: const Text('Auto Issue Queue & Crash Logs'),
-                subtitle: const Text('Runtime errors auto-queued for next update'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _push(const IssueQueueScreen()),
-              ),
             ],
           ),
-        ),
-        const SizedBox(height: 14),
-        ],
-        Center(
-          child: Text('${_themeMgr.appName} v2.6.0 (Build 34)',
-              style: const TextStyle(color: Colors.white54, fontSize: 12)),
         ),
       ],
     );
   }
 
-  Future<void> _showAddAlarmDialog() async {
-    final picked =
-        await showTimePicker(context: context, initialTime: TimeOfDay.now());
-    if (picked == null || !mounted) return;
-    final ctrl = TextEditingController(text: 'Alarm');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New Alarm'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(labelText: 'Label'),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save')),
-        ],
-      ),
-    );
-    if (ok == true) {
-      await _service.addAlarm(picked.hour, picked.minute, ctrl.text.trim());
-    }
-  }
-
-  Future<void> _showAddNoteDialog() async {
-    final ctrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New Note'),
-        content: TextField(
-          controller: ctrl,
-          maxLines: 3,
-          decoration: const InputDecoration(hintText: 'Write note...'),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save')),
-        ],
-      ),
-    );
-    if (ok == true && ctrl.text.trim().isNotEmpty) {
-      await _service.addNote(ctrl.text.trim());
-    }
-  }
 }

@@ -39,10 +39,10 @@ class _FuturisticSplashScreenState extends State<FuturisticSplashScreen>
     )..repeat(reverse: true);
     _progressCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2200),
+      duration: const Duration(milliseconds: 1000),
     )..forward();
 
-    _stepTimer = Timer.periodic(const Duration(milliseconds: 520), (t) {
+    _stepTimer = Timer.periodic(const Duration(milliseconds: 260), (t) {
       if (!mounted) return;
       if (_stepIdx < _bootSteps.length - 1) {
         setState(() => _stepIdx++);
@@ -51,7 +51,7 @@ class _FuturisticSplashScreenState extends State<FuturisticSplashScreen>
       }
     });
 
-    Future.delayed(const Duration(milliseconds: 2400), () {
+    Future.delayed(const Duration(milliseconds: 1100), () {
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(

@@ -34,14 +34,15 @@ void main() {
     );
   }
 
-  test('SocialVaultItem classifies Telegram & Snapchat videos, images, GIFs, stickers', () {
+  test('SocialVaultItem classifies Telegram & Snapchat media cleanly', () {
     final tgVid = makeItem('telegram', 'Telegram Video/clip.mp4', 'mp4');
     final tgImg = makeItem('telegram', 'Telegram Images/pic.jpg', 'jpg');
     final tgGif = makeItem('telegram', 'Telegram Video/funny.gif', 'gif');
     final tgSticker = makeItem('telegram', 'Telegram Stickers/s1.webp', 'webp');
     final tgDoc = makeItem('telegram', 'Download/Telegram/contacts.vcf', 'vcf');
     final snapVid = makeItem('snapchat', 'Snapchat-123.mp4', 'mp4');
-    final snapImg = makeItem('snapchat', 'Snapchat-456.jpg', 'jpg', sourceExists: false);
+    final snapImg =
+        makeItem('snapchat', 'Snapchat-456.jpg', 'jpg', sourceExists: false);
 
     expect(tgVid.primaryCategory, SocialMediaCategory.videos);
     expect(tgVid.isVideo, isTrue);
@@ -58,22 +59,35 @@ void main() {
     expect(snapImg.matchesCategory(SocialMediaCategory.removed), isTrue);
   });
 
-  testWidgets('SocialVaultScreen renders Telegram & Snapchat icons and empty state',
+  testWidgets('TelegramVaultScreen renders dedicated Telegram UI',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.buildTheme(ThemeManager.presets.first),
-        home: const SocialVaultScreen(),
+        home: const TelegramVaultScreen(),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Telegram & Snap'), findsOneWidget);
-    expect(find.byType(TelegramSnapBadge), findsWidgets);
+    expect(find.text('Telegram Vault'), findsOneWidget);
     expect(find.byType(TelegramIcon), findsWidgets);
+    expect(find.byType(SnapchatIcon), findsNothing);
+  });
+
+  testWidgets('SnapchatVaultScreen renders dedicated Snapchat UI',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildTheme(ThemeManager.presets.first),
+        home: const SnapchatVaultScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Snapchat Vault'), findsOneWidget);
     expect(find.byType(SnapchatIcon), findsWidgets);
-    expect(find.text('View Paths'), findsOneWidget);
+    expect(find.byType(TelegramIcon), findsNothing);
   });
 }
-
