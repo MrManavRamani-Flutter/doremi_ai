@@ -49,6 +49,8 @@ import java.util.Calendar
 class MainActivity : FlutterActivity() {
     private val widgetChannelName = "com.doremi.doremi_flutter/widget"
     private val deviceChannelName = "com.doremi.doremi_flutter/device"
+    private val whatsappChannelName = "com.doremi.doremi_flutter/whatsapp_vault"
+    private lateinit var whatsappVault: WhatsAppVaultManager
     private var pendingAction: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,6 +72,62 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        whatsappVault = WhatsAppVaultManager(this)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, whatsappChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "detectSourcePaths" -> {
+                        Thread {
+                            val data = whatsappVault.detectSourcePaths()
+                            runOnUiThread { result.success(data) }
+                        }.start()
+                    }
+                    "getVaultStatus" -> {
+                        Thread {
+                            val data = whatsappVault.getVaultStatus()
+                            runOnUiThread { result.success(data) }
+                        }.start()
+                    }
+                    "listVaultItems" -> {
+                        Thread {
+                            val data = whatsappVault.listVaultItems()
+                            runOnUiThread { result.success(data) }
+                        }.start()
+                    }
+                    "startSync" -> {
+                        val rawSources = call.argument<List<Map<String, Any>>>("sources") ?: emptyList()
+                        val sources = rawSources.map { m ->
+                            mapOf(
+                                "path" to (m["path"]?.toString() ?: ""),
+                                "prefix" to (m["prefix"]?.toString() ?: ""),
+                                "label" to (m["label"]?.toString() ?: "WhatsApp")
+                            )
+                        }
+                        result.success(whatsappVault.startSync(sources))
+                    }
+                    "cancelSync" -> {
+                        result.success(whatsappVault.cancelSync())
+                    }
+                    "deleteVaultItems" -> {
+                        val ids = call.argument<List<String>>("ids") ?: emptyList()
+                        Thread {
+                            val data = whatsappVault.deleteVaultItems(ids)
+                            runOnUiThread { result.success(data) }
+                        }.start()
+                    }
+                    "clearTombstones" -> {
+                        Thread {
+                            val count = whatsappVault.clearTombstones()
+                            runOnUiThread { result.success(count) }
+                        }.start()
+                    }
+                    "getVaultRootPath" -> {
+                        result.success(whatsappVault.getVaultRootPath())
+                    }
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, widgetChannelName)
             .setMethodCallHandler { call, result ->

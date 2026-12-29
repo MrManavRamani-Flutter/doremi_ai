@@ -4,10 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/mobile_assistant_service.dart';
+import '../services/whatsapp_vault_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/theme_manager.dart';
 import '../widgets/common_ui.dart';
 import '../widgets/media_view_modes.dart';
+import '../widgets/whatsapp_icon.dart';
 import 'tools/app_activity_log_screen.dart';
 import 'tools/calculator_screen.dart';
 import 'tools/calendar_screen.dart';
@@ -19,6 +21,7 @@ import 'tools/media_camera_screen.dart';
 import 'tools/system_tools_screen.dart';
 import 'tools/theme_studio_screen.dart';
 import 'tools/trash_bin_screen.dart';
+import 'tools/whatsapp_vault_screen.dart';
 
 class OmniOsShell extends StatefulWidget {
   const OmniOsShell({super.key});
@@ -52,6 +55,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
     _checkPermissions();
     _syncBgRecorderState();
     _archiveRecentCallLogsOnStartup();
+    WhatsAppVaultService().autoSyncIfEnabled();
   }
 
   Future<void> _archiveRecentCallLogsOnStartup() async {
@@ -212,6 +216,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
       'clock' => const ClockToolsScreen(),
       'translator' => const OfflineTranslatorScreen(),
       'sos' => const QuickAlertScreen(),
+      'whatsapp' => const WhatsAppVaultScreen(),
       _ => null,
     };
     if (screen != null) {
@@ -385,14 +390,15 @@ class _OmniOsShellState extends State<OmniOsShell> {
     final radius = _themeMgr.cardRadius;
     final preset = _themeMgr.current;
     final tiles = [
-      ('Contacts & Call Rec', Icons.call, AppColors.gwenEmerald, const ContactsDialerScreen()),
-      ('Gujarati Calendar', Icons.calendar_month, AppColors.gwenPink, const GujaratiEnglishCalendarScreen()),
-      ('Clock & Timer', Icons.timer, AppColors.gwenCyan, const ClockToolsScreen()),
-      ('Calculator', Icons.calculate, AppColors.gwenEmerald, const CalculatorScreen()),
-      ('Offline Translator', Icons.translate, Colors.lightBlueAccent, const OfflineTranslatorScreen()),
-      ('Wi-Fi & Bluetooth', Icons.wifi, AppColors.gwenCyan, const ConnectivityManagerScreen()),
-      ('Cleaner & Security', Icons.cleaning_services, Colors.tealAccent, const SecurityCleanerScreen()),
-      ('Quick Alert SOS', Icons.warning_amber, Colors.orangeAccent, const QuickAlertScreen()),
+      ('WhatsApp Vault', Icons.chat, WhatsAppIcon.brandGreen, const WhatsAppVaultScreen(), true),
+      ('Contacts & Call Rec', Icons.call, AppColors.gwenEmerald, const ContactsDialerScreen(), false),
+      ('Gujarati Calendar', Icons.calendar_month, AppColors.gwenPink, const GujaratiEnglishCalendarScreen(), false),
+      ('Clock & Timer', Icons.timer, AppColors.gwenCyan, const ClockToolsScreen(), false),
+      ('Calculator', Icons.calculate, AppColors.gwenEmerald, const CalculatorScreen(), false),
+      ('Offline Translator', Icons.translate, Colors.lightBlueAccent, const OfflineTranslatorScreen(), false),
+      ('Wi-Fi & Bluetooth', Icons.wifi, AppColors.gwenCyan, const ConnectivityManagerScreen(), false),
+      ('Cleaner & Security', Icons.cleaning_services, Colors.tealAccent, const SecurityCleanerScreen(), false),
+      ('Quick Alert SOS', Icons.warning_amber, Colors.orangeAccent, const QuickAlertScreen(), false),
     ];
 
     return ListView(
@@ -491,14 +497,16 @@ class _OmniOsShellState extends State<OmniOsShell> {
             itemCount: tiles.length,
             separatorBuilder: (_, _) => const SizedBox(height: 8),
             itemBuilder: (context, idx) {
-              final (title, icon, color, screen) = tiles[idx];
+              final (title, icon, color, screen, isWa) = tiles[idx];
               return Card(
                 margin: EdgeInsets.zero,
                 child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: color.withValues(alpha: 0.16),
-                    child: Icon(icon, color: color, size: 22),
-                  ),
+                  leading: isWa
+                      ? const WhatsAppIcon(size: 38)
+                      : CircleAvatar(
+                          backgroundColor: color.withValues(alpha: 0.16),
+                          child: Icon(icon, color: color, size: 22),
+                        ),
                   title: Text(title,
                       style: const TextStyle(
                           fontWeight: FontWeight.w600, fontSize: 14)),
@@ -520,7 +528,7 @@ class _OmniOsShellState extends State<OmniOsShell> {
               childAspectRatio: 1.7,
             ),
             itemBuilder: (context, idx) {
-              final (title, icon, color, screen) = tiles[idx];
+              final (title, icon, color, screen, isWa) = tiles[idx];
               return InkWell(
                 onTap: () => _push(screen),
                 borderRadius: BorderRadius.circular(radius),
@@ -533,7 +541,10 @@ class _OmniOsShellState extends State<OmniOsShell> {
                   ),
                   child: Row(
                     children: [
-                      Icon(icon, color: color, size: 26),
+                      if (isWa)
+                        const WhatsAppIcon(size: 30)
+                      else
+                        Icon(icon, color: color, size: 26),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(title,
@@ -552,27 +563,30 @@ class _OmniOsShellState extends State<OmniOsShell> {
 
   Widget _buildMediaFilesHub() {
     final items = [
-      ('Direct Folder Explorer', 'Browse phone folders, sort by date ↑↓ & format', Icons.folder_open, AppColors.gwenCyan, const FolderExplorerScreen()),
-      ('Photos Only', 'JPG, PNG, WEBP, HEIC with 100x lossless zoom', Icons.photo_library, AppColors.gwenPink, const MediaCameraScreen(initialTab: 0)),
-      ('Audio & Recordings', 'MP3, M4A, WAV, AAC, FLAC with 7 UI views', Icons.library_music, Colors.purpleAccent, const MediaCameraScreen(initialTab: 1)),
-      ('Videos Only', 'MP4, MKV, MOV, WEBM high-res player', Icons.video_library, Colors.deepOrangeAccent, const MediaCameraScreen(initialTab: 2)),
-      ('PDF Documents Only', 'View & read all PDF files cleanly', Icons.picture_as_pdf, Colors.redAccent, const FileDocReaderScreen(initialMode: 'pdf')),
-      ('ZIP & Archives Only', 'Browse & extract ZIP, RAR, 7Z archives', Icons.folder_zip, Colors.amber, const FileDocReaderScreen(initialMode: 'zip')),
-      ('Office & Text Docs', 'DOCX, PPTX, TXT, CSV, JSON & APK', Icons.description, AppColors.gwenCyan, const FileDocReaderScreen(initialMode: 'doc')),
+      ('WhatsApp Vault (Permanent Backup)', 'Statuses, profile pics, stickers & all folders kept safe even after WA delete', Icons.chat, WhatsAppIcon.brandGreen, const WhatsAppVaultScreen(), true),
+      ('Direct Folder Explorer', 'Browse phone folders, sort by date ↑↓ & format', Icons.folder_open, AppColors.gwenCyan, const FolderExplorerScreen(), false),
+      ('Photos Only', 'JPG, PNG, WEBP, HEIC with 100x lossless zoom', Icons.photo_library, AppColors.gwenPink, const MediaCameraScreen(initialTab: 0), false),
+      ('Audio & Recordings', 'MP3, M4A, WAV, AAC, FLAC with 7 UI views', Icons.library_music, Colors.purpleAccent, const MediaCameraScreen(initialTab: 1), false),
+      ('Videos Only', 'MP4, MKV, MOV, WEBM high-res player', Icons.video_library, Colors.deepOrangeAccent, const MediaCameraScreen(initialTab: 2), false),
+      ('PDF Documents Only', 'View & read all PDF files cleanly', Icons.picture_as_pdf, Colors.redAccent, const FileDocReaderScreen(initialMode: 'pdf'), false),
+      ('ZIP & Archives Only', 'Browse & extract ZIP, RAR, 7Z archives', Icons.folder_zip, Colors.amber, const FileDocReaderScreen(initialMode: 'zip'), false),
+      ('Office & Text Docs', 'DOCX, PPTX, TXT, CSV, JSON & APK', Icons.description, AppColors.gwenCyan, const FileDocReaderScreen(initialMode: 'doc'), false),
     ];
 
     return ListView.builder(
       padding: const EdgeInsets.all(14),
       itemCount: items.length,
       itemBuilder: (context, idx) {
-        final (title, sub, icon, color, screen) = items[idx];
+        final (title, sub, icon, color, screen, isWa) = items[idx];
         return Card(
           margin: const EdgeInsets.only(bottom: 10),
           child: ListTile(
-            leading: CircleAvatar(
-              backgroundColor: color.withValues(alpha: 0.18),
-              child: Icon(icon, color: color),
-            ),
+            leading: isWa
+                ? const WhatsAppIcon(size: 40)
+                : CircleAvatar(
+                    backgroundColor: color.withValues(alpha: 0.18),
+                    child: Icon(icon, color: color),
+                  ),
             title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
             subtitle: Text(sub, style: const TextStyle(fontSize: 12)),
             trailing: const Icon(Icons.chevron_right),
