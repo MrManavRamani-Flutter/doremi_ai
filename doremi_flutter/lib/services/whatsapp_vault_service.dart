@@ -10,14 +10,13 @@ enum WaVaultCategory {
   statuses('Statuses'),
   profilePics('Profile Pics'),
   stickers('Stickers'),
-  trash('Trash'),
   thumbs('Thumbs'),
   shared('Shared'),
   images('Images'),
   videos('Videos'),
   audio('Audio / Voice'),
   documents('Documents'),
-  backups('Backups & DB'),
+  backups('Backups'),
   removedFromWa('Removed from WA'),
   other('Other');
 
@@ -142,7 +141,7 @@ class WhatsAppVaultItem {
   }
 
   static const Set<String> imageExts = {
-    'jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif', 'bmp',
+    'jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif', 'avif', 'bmp',
   };
   static const Set<String> videoExts = {
     'mp4', 'mkv', 'mov', 'avi', 'webm', '3gp', 'm4v', 'flv', 'ts', 'wmv',
@@ -155,28 +154,28 @@ class WhatsAppVaultItem {
     'json', 'xml', 'html', 'md', 'zip', 'rar', '7z', 'apk', 'vcf', 'log',
   };
 
-  bool get isImage => imageExts.contains(ext);
+  /// Strictly mutual-exclusive: a video is NEVER treated as an image.
   bool get isVideo => videoExts.contains(ext);
-  bool get isAudio => audioExts.contains(ext);
-  bool get isDocument => docExts.contains(ext);
+  bool get isImage => !isVideo && imageExts.contains(ext);
+  bool get isAudio => !isVideo && !isImage && audioExts.contains(ext);
+  bool get isDocument => !isVideo && !isImage && !isAudio && docExts.contains(ext);
 
-  /// True if the file is directly viewable, playable, readable, or a backup DB.
-  /// Filters out raw unreadable `.tmp` / junk cache files from the "Useful" view.
+  /// True for full-quality viewable, playable, readable media & backups.
+  /// Excludes low-res `.Thumbs`/`.StickerThumbs` and raw unreadable `.tmp` files.
   bool get isUseful =>
-      isImage ||
-      isVideo ||
-      isAudio ||
-      isDocument ||
-      detectedFromMagic ||
-      primaryCategory == WaVaultCategory.backups;
+      !isInThumbs &&
+      !isInStickerThumbs &&
+      (isImage ||
+          isVideo ||
+          isAudio ||
+          isDocument ||
+          primaryCategory == WaVaultCategory.backups);
 
   bool get isInShared => relativePath.toLowerCase().startsWith('.shared/');
   bool get isInStickerThumbs =>
       relativePath.toLowerCase().startsWith('.stickerthumbs/');
-  bool get isInTrash => relativePath.toLowerCase().startsWith('.trash/');
   bool get isInThumbs => relativePath.toLowerCase().startsWith('.thumbs/');
   bool get isInBackups => relativePath.toLowerCase().startsWith('backups/');
-  bool get isInDatabases => relativePath.toLowerCase().startsWith('databases/');
   bool get isInMedia => relativePath.toLowerCase().startsWith('media/');
 
   /// Top-level folder name inside WhatsApp root (e.g. `.Shared`, `Media`).
@@ -212,9 +211,6 @@ class WhatsAppVaultItem {
     if (lower.contains('profile photo') || lower.contains('profile picture')) {
       return WaVaultCategory.profilePics;
     }
-    if (lower.startsWith('.trash/') || lower.contains('/.trash/')) {
-      return WaVaultCategory.trash;
-    }
     if (lower.contains('whatsapp stickers') ||
         lower.contains('/stickers/') ||
         lower.startsWith('stickers/')) {
@@ -229,17 +225,13 @@ class WhatsAppVaultItem {
     if (lower.startsWith('.shared/') || lower.contains('/.shared/')) {
       return WaVaultCategory.shared;
     }
-    if (lower.startsWith('databases/') ||
-        lower.startsWith('backups/') ||
-        lower.contains('/databases/') ||
+    if (lower.startsWith('backups/') ||
         lower.contains('/backups/') ||
-        ext.startsWith('crypt') ||
-        ext == 'db' ||
         ext == 'bak') {
       return WaVaultCategory.backups;
     }
-    if (isImage) return WaVaultCategory.images;
     if (isVideo) return WaVaultCategory.videos;
+    if (isImage) return WaVaultCategory.images;
     if (isAudio) return WaVaultCategory.audio;
     if (isDocument) return WaVaultCategory.documents;
     return WaVaultCategory.other;
@@ -255,26 +247,21 @@ class WhatsAppVaultItem {
       case WaVaultCategory.removedFromWa:
         return !sourceExists;
       case WaVaultCategory.stickers:
-        return primaryCategory == WaVaultCategory.stickers ||
-            (isInStickerThumbs && isImage);
+        return primaryCategory == WaVaultCategory.stickers;
       case WaVaultCategory.thumbs:
         return isInThumbs || isInStickerThumbs;
-      case WaVaultCategory.trash:
-        return isInTrash;
       case WaVaultCategory.shared:
         return isInShared;
       case WaVaultCategory.images:
         return isImage && !isInShared && !isInThumbs && !isInStickerThumbs;
       case WaVaultCategory.videos:
-        return isVideo && !isInShared && !isInThumbs;
+        return isVideo && !isInShared && !isInThumbs && !isInStickerThumbs;
       case WaVaultCategory.audio:
         return isAudio && !isInShared;
       case WaVaultCategory.documents:
-        return isDocument && !isInShared && !isInBackups && !isInDatabases;
+        return isDocument && !isInShared && !isInBackups;
       case WaVaultCategory.backups:
-        return isInBackups ||
-            isInDatabases ||
-            primaryCategory == WaVaultCategory.backups;
+        return isInBackups || primaryCategory == WaVaultCategory.backups;
       default:
         return primaryCategory == cat;
     }
@@ -309,10 +296,8 @@ class WhatsAppVaultService extends ChangeNotifier {
   static const List<String> coreFolderNames = [
     '.Shared',
     '.StickerThumbs',
-    '.trash',
     '.Thumbs',
     'Backups',
-    'Databases',
     'Media',
   ];
 
@@ -628,6 +613,17 @@ class WhatsAppVaultService extends ChangeNotifier {
         'subject': item.name,
       });
     } catch (_) {}
+  }
+
+  Future<Uint8List?> getVideoThumbnail(String path) async {
+    try {
+      return await _deviceChannel.invokeMethod<Uint8List>(
+        'getVideoThumbnail',
+        {'path': path},
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> openExternal(WhatsAppVaultItem item) async {

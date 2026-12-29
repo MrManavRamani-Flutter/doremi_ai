@@ -2,11 +2,11 @@ import 'dart:async';
 import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
-import 'package:video_player/video_player.dart';
 import '../../services/whatsapp_vault_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/theme_manager.dart';
 import '../../widgets/common_ui.dart';
+import '../../widgets/vault_media_viewers.dart';
 import '../../widgets/whatsapp_icon.dart';
 import 'file_details_screen.dart';
 import 'file_doc_reader_screen.dart';
@@ -41,12 +41,25 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
   bool _sharedViewableOnly = true;
   final Set<String> _selectedIds = {};
 
-  // Built-in audio / voice note player
+  // Built-in audio / voice note player (ValueNotifier avoids rebuilding the whole grid every tick)
   final AudioPlayer _audioPlayer = AudioPlayer();
   WhatsAppVaultItem? _playingAudio;
   bool _isAudioPlaying = false;
-  Duration _audioPos = Duration.zero;
-  Duration _audioDur = Duration.zero;
+  final ValueNotifier<Duration> _audioPos = ValueNotifier(Duration.zero);
+  final ValueNotifier<Duration> _audioDur = ValueNotifier(Duration.zero);
+
+  // Memoized filtering/counts cache for zero-lag scrolling
+  int _itemsVersion = 0;
+  int _lastCountsVersion = -1;
+  Map<WaVaultCategory, int> _cachedCounts = {};
+  int _lastFilterVersion = -1;
+  WaVaultCategory? _lastFilterCat;
+  _WaSortMode? _lastFilterSort;
+  String _lastFilterSearch = '';
+  String _lastFilterFolder = '';
+  bool _lastFilterSharedOnly = true;
+  bool _lastFilterApplyFolder = false;
+  List<WhatsAppVaultItem> _cachedVisible = [];
 
   bool _wasSyncing = false;
   bool _didResumeSyncCheck = false;
@@ -64,17 +77,15 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
       if (mounted) setState(() => _isAudioPlaying = s == PlayerState.playing);
     });
     _audioPlayer.onPositionChanged.listen((p) {
-      if (mounted) setState(() => _audioPos = p);
+      if (mounted) _audioPos.value = p;
     });
     _audioPlayer.onDurationChanged.listen((d) {
-      if (mounted) setState(() => _audioDur = d);
+      if (mounted) _audioDur.value = d;
     });
     _audioPlayer.onPlayerComplete.listen((_) {
       if (mounted) {
-        setState(() {
-          _isAudioPlaying = false;
-          _audioPos = Duration.zero;
-        });
+        _audioPos.value = Duration.zero;
+        setState(() => _isAudioPlaying = false);
       }
     });
 
@@ -107,6 +118,7 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
 
   void _onVaultChanged() {
     if (!mounted) return;
+    _itemsVersion++;
     if (_wasSyncing && !_vault.isSyncing) {
       if (_vault.lastError.isNotEmpty) {
         AppUi.showSnack(context, _vault.lastError, isError: true);
@@ -126,18 +138,34 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
     WidgetsBinding.instance.removeObserver(this);
     _vault.removeListener(_onVaultChanged);
     _searchCtrl.dispose();
+    _audioPos.dispose();
+    _audioDur.dispose();
     _audioPlayer.dispose();
     super.dispose();
   }
 
-  List<WhatsAppVaultItem> _filteredItems({bool applyFolder = false}) {
+  List<WhatsAppVaultItem> _filteredItems({
+    bool applyFolder = false,
+    WaVaultCategory? categoryOverride,
+  }) {
+    final activeCat = categoryOverride ?? _category;
     final q = _searchCtrl.text.trim().toLowerCase();
+    if (_lastFilterVersion == _itemsVersion &&
+        _lastFilterCat == activeCat &&
+        _lastFilterSort == _sortMode &&
+        _lastFilterSearch == q &&
+        _lastFilterFolder == _folderCursor &&
+        _lastFilterSharedOnly == _sharedViewableOnly &&
+        _lastFilterApplyFolder == applyFolder) {
+      return _cachedVisible;
+    }
+
     final list = _vault.items.where((item) {
       if (applyFolder) {
         if (item.folderPath != _folderCursor) return false;
-      } else if (_category != WaVaultCategory.all) {
-        if (!item.matchesCategory(_category)) return false;
-        if (_category == WaVaultCategory.shared &&
+      } else if (activeCat != WaVaultCategory.all) {
+        if (!item.matchesCategory(activeCat)) return false;
+        if (activeCat == WaVaultCategory.shared &&
             _sharedViewableOnly &&
             !item.isUseful) {
           return false;
@@ -164,10 +192,20 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
           return b.size.compareTo(a.size);
       }
     });
+
+    _cachedVisible = list;
+    _lastFilterVersion = _itemsVersion;
+    _lastFilterCat = activeCat;
+    _lastFilterSort = _sortMode;
+    _lastFilterSearch = q;
+    _lastFilterFolder = _folderCursor;
+    _lastFilterSharedOnly = _sharedViewableOnly;
+    _lastFilterApplyFolder = applyFolder;
     return list;
   }
 
   Map<WaVaultCategory, int> _categoryCounts() {
+    if (_lastCountsVersion == _itemsVersion) return _cachedCounts;
     final map = <WaVaultCategory, int>{
       for (final c in WaVaultCategory.values) c: 0,
     };
@@ -185,8 +223,21 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
     map[WaVaultCategory.folders] = folderSet.isEmpty
         ? WhatsAppVaultService.coreFolderNames.length
         : folderSet.length;
+    _cachedCounts = map;
+    _lastCountsVersion = _itemsVersion;
     return map;
   }
+
+  VaultMediaDescriptor _toDescriptor(WhatsAppVaultItem item) =>
+      VaultMediaDescriptor(
+        id: item.id,
+        name: item.name,
+        vaultPath: item.vaultPath,
+        ext: item.ext,
+        size: item.size,
+        folderLabel: item.parentFolderName,
+        sourceExists: item.sourceExists,
+      );
 
   List<_FolderSummary> _childFoldersAtCursor() {
     final q = _searchCtrl.text.trim().toLowerCase();
@@ -245,6 +296,11 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
     return list;
   }
 
+  bool _isStickerItem(WhatsAppVaultItem item) =>
+      item.isImage &&
+      (item.primaryCategory == WaVaultCategory.stickers ||
+          item.isInStickerThumbs);
+
   Future<void> _openItem(
     WhatsAppVaultItem item,
     List<WhatsAppVaultItem> visible,
@@ -259,8 +315,53 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
       return;
     }
 
+    // Strictly handle VIDEOS first so a video is NEVER opened in the Image viewer.
+    if (item.isVideo) {
+      final videoItems = visible.where((e) => e.isVideo).toList();
+      final idx = videoItems.indexWhere((e) => e.id == item.id);
+      final byId = {for (final e in videoItems) e.id: e};
+      final deleted = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => VaultVideoPlayerScreen(
+            videos: videoItems.map(_toDescriptor).toList(),
+            initialIndex: idx < 0 ? 0 : idx,
+            accentColor: WhatsAppIcon.brandGreen,
+            onShare: (d) => _vault.shareItem(byId[d.id]!),
+            onExternal: (d) => _vault.openExternal(byId[d.id]!),
+            onDelete: (d) => _confirmDeleteItems([byId[d.id]!]),
+          ),
+        ),
+      );
+      if (deleted == true && mounted) setState(() {});
+      return;
+    }
+
+    // Dedicated Sticker Viewer (checkerboard / dark / light bg + zoom + swipe)
+    if (_isStickerItem(item)) {
+      final stickerItems = visible.where(_isStickerItem).toList();
+      final idx = stickerItems.indexWhere((e) => e.id == item.id);
+      final byId = {for (final e in stickerItems) e.id: e};
+      final deleted = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => VaultStickerViewerScreen(
+            items: stickerItems.map(_toDescriptor).toList(),
+            initialIndex: idx < 0 ? 0 : idx,
+            title: 'Sticker Preview',
+            accentColor: WhatsAppIcon.brandGreen,
+            onShare: (d) => _vault.shareItem(byId[d.id]!),
+            onExternal: (d) => _vault.openExternal(byId[d.id]!),
+            onDelete: (d) => _confirmDeleteItems([byId[d.id]!]),
+          ),
+        ),
+      );
+      if (deleted == true && mounted) setState(() {});
+      return;
+    }
+
     if (item.isImage) {
-      final imageItems = visible.where((e) => e.isImage).toList();
+      final imageItems = visible
+          .where((e) => e.isImage && !e.isVideo && !_isStickerItem(e))
+          .toList();
       final idx = imageItems.indexWhere((e) => e.id == item.id);
       await Navigator.of(context).push(
         MaterialPageRoute(
@@ -271,24 +372,6 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
           ),
         ),
       );
-      return;
-    }
-
-    if (item.isVideo) {
-      final deleted = await Navigator.of(context).push<bool>(
-        MaterialPageRoute(
-          builder: (_) => _VaultVideoPlayerScreen(
-            item: item,
-            onShare: () => _vault.shareItem(item),
-            onExternal: () => _vault.openExternal(item),
-            onDelete: () async {
-              final ok = await _confirmDeleteItems([item]);
-              return ok;
-            },
-          ),
-        ),
-      );
-      if (deleted == true && mounted) setState(() {});
       return;
     }
 
@@ -336,7 +419,7 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
         setState(() {
           _playingAudio = item;
           _isAudioPlaying = true;
-          _audioPos = Duration.zero;
+          _audioPos.value = Duration.zero;
         });
       }
     } catch (e) {
@@ -754,8 +837,22 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
   @override
   Widget build(BuildContext context) {
     final counts = _categoryCounts();
-    final isFolderMode = _category == WaVaultCategory.folders;
-    final visibleItems = _filteredItems(applyFolder: isFolderMode);
+    // Hide every empty category tab dynamically; show a tab only once it has data.
+    // Keep `Folders` visible so users can always inspect the 5-folder sync status.
+    final visibleCategories = WaVaultCategory.values.where((cat) {
+      if (cat == WaVaultCategory.folders) return true;
+      return (counts[cat] ?? 0) > 0;
+    }).toList();
+
+    final effectiveCategory =
+        _vault.items.isNotEmpty && !visibleCategories.contains(_category)
+            ? visibleCategories.first
+            : _category;
+    final isFolderMode = effectiveCategory == WaVaultCategory.folders;
+    final visibleItems = _filteredItems(
+      applyFolder: isFolderMode,
+      categoryOverride: effectiveCategory,
+    );
     final childFolders = isFolderMode ? _childFoldersAtCursor() : <_FolderSummary>[];
 
     return Scaffold(
@@ -1002,18 +1099,18 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
             ),
           ),
 
-          // 4. Category Chips
+          // 4. Category Chips (only tabs with data are displayed)
           SizedBox(
             height: 40,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              itemCount: WaVaultCategory.values.length,
+              itemCount: visibleCategories.length,
               separatorBuilder: (_, _) => const SizedBox(width: 6),
               itemBuilder: (_, idx) {
-                final cat = WaVaultCategory.values[idx];
+                final cat = visibleCategories[idx];
                 final count = counts[cat] ?? 0;
-                final selected = _category == cat;
+                final selected = effectiveCategory == cat;
                 final isRemovedChip = cat == WaVaultCategory.removedFromWa;
                 return ChoiceChip(
                   label: Text(
@@ -1040,7 +1137,7 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
 
           // 5. Folder Breadcrumb bar (in Folders mode) or Shared .tmp toggle
           if (isFolderMode) _buildBreadcrumbBar(),
-          if (_category == WaVaultCategory.shared) _buildSharedFilterBar(),
+          if (effectiveCategory == WaVaultCategory.shared) _buildSharedFilterBar(),
 
           // 6. Main Content
           Expanded(
@@ -1332,10 +1429,8 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
     const meta = {
       '.Shared': ('Shared cache (.tmp & recovered media)', Icons.folder_copy),
       '.StickerThumbs': ('Sticker thumbnails', Icons.sticky_note_2),
-      '.trash': ('WhatsApp deleted / trash cache', Icons.delete_sweep),
       '.Thumbs': ('Media thumbnails', Icons.photo_size_select_actual),
       'Backups': ('WhatsApp backup files', Icons.backup),
-      'Databases': ('Encrypted chat databases', Icons.storage),
       'Media': ('Statuses, Profile Pics, Stickers, Photos, Videos, Audio, Docs', Icons.perm_media),
     };
 
@@ -1351,7 +1446,7 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
                 WhatsAppIcon(size: 18),
                 SizedBox(width: 8),
                 Text(
-                  'All 7 WhatsApp Folders Status',
+                  'All 5 WhatsApp Folders Status',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                 ),
               ],
@@ -1537,6 +1632,8 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
 
     if (_viewStyle == _WaViewStyle.list) {
       return ListView.builder(
+        cacheExtent: 250,
+        addAutomaticKeepAlives: false,
         padding: const EdgeInsets.fromLTRB(12, 6, 12, 20),
         itemCount: items.length,
         itemBuilder: (_, idx) => _buildListTile(items[idx], items),
@@ -1545,6 +1642,8 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
 
     final cols = _viewStyle == _WaViewStyle.grid4 ? 4 : 3;
     return GridView.builder(
+      cacheExtent: 250,
+      addAutomaticKeepAlives: false,
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 20),
       itemCount: items.length,
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -1562,11 +1661,12 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
     List<WhatsAppVaultItem> visible,
   ) {
     final selected = _selectedIds.contains(item.id);
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () => _openItem(item, visible),
-      onLongPress: () => _toggleSelect(item.id),
-      child: Container(
+    return RepaintBoundary(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => _openItem(item, visible),
+        onLongPress: () => _toggleSelect(item.id),
+        child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(10),
           color: _themeMgr.current.surface,
@@ -1584,14 +1684,37 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
           fit: StackFit.expand,
           children: [
             _buildThumbnail(item, size: 160),
-            if (item.isVideo)
+            if (item.isVideo) ...[
               const Center(
                 child: CircleAvatar(
-                  radius: 16,
+                  radius: 17,
                   backgroundColor: Colors.black54,
-                  child: Icon(Icons.play_arrow, color: Colors.white, size: 20),
+                  child: Icon(Icons.play_arrow_rounded,
+                      color: Colors.white, size: 22),
                 ),
               ),
+              Positioned(
+                top: 4,
+                right: selected ? 28 : 4,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: Colors.black87,
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: const Text(
+                    'VIDEO',
+                    style: TextStyle(
+                      fontSize: 8.5,
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ),
+              ),
+            ],
             if (!item.sourceExists)
               Positioned(
                 top: 4,
@@ -1653,6 +1776,7 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
               ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -1753,14 +1877,39 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
   }
 
   Widget _buildThumbnail(WhatsAppVaultItem item, {required double size}) {
+    if (item.isVideo) {
+      return VaultVideoThumbnail(
+        vaultPath: item.vaultPath,
+        size: size,
+        fallback: _fallbackIconBox(item, size),
+      );
+    }
     if (item.isImage) {
-      return Image.file(
-        File(item.vaultPath),
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      final targetPx = (size * dpr).round().clamp(160, 420);
+      final isSticker = _isStickerItem(item);
+      final isSmallThumb = item.isInThumbs || item.isInStickerThumbs;
+      final useContain = isSticker || isSmallThumb;
+      return Container(
         width: size,
         height: size,
-        fit: BoxFit.cover,
-        cacheWidth: size > 80 ? 320 : 128,
-        errorBuilder: (_, _, _) => _fallbackIconBox(item, size),
+        color: isSticker
+            ? const Color(0xFF1F242D)
+            : isSmallThumb
+                ? Colors.black26
+                : null,
+        padding: isSticker ? EdgeInsets.all(size > 80 ? 8 : 3) : EdgeInsets.zero,
+        alignment: Alignment.center,
+        child: Image.file(
+          File(item.vaultPath),
+          width: useContain ? null : size,
+          height: useContain ? null : size,
+          fit: useContain ? BoxFit.contain : BoxFit.cover,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.medium,
+          cacheWidth: item.ext == 'gif' ? null : targetPx,
+          errorBuilder: (_, _, _) => _fallbackIconBox(item, size),
+        ),
       );
     }
     return _fallbackIconBox(item, size);
@@ -1771,7 +1920,6 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
       WaVaultCategory.statuses => (Icons.amp_stories, WhatsAppIcon.brandGreen),
       WaVaultCategory.profilePics => (Icons.account_circle, AppColors.gwenCyan),
       WaVaultCategory.stickers => (Icons.sticky_note_2, Colors.amber),
-      WaVaultCategory.trash => (Icons.delete_sweep, Colors.redAccent),
       WaVaultCategory.thumbs => (Icons.photo_size_select_actual, Colors.lightBlueAccent),
       WaVaultCategory.shared => (Icons.folder_copy, Colors.orangeAccent),
       WaVaultCategory.videos => (Icons.videocam, Colors.deepOrangeAccent),
@@ -1791,8 +1939,6 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
 
   Widget _buildAudioMiniPlayer() {
     final item = _playingAudio!;
-    final totalMs = _audioDur.inMilliseconds.clamp(1, 99999999);
-    final posMs = _audioPos.inMilliseconds.clamp(0, totalMs);
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
       decoration: BoxDecoration(
@@ -1801,62 +1947,73 @@ class _WhatsAppVaultScreenState extends State<WhatsAppVaultScreen>
       ),
       child: SafeArea(
         top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.audiotrack,
-                    color: WhatsAppIcon.brandGreen, size: 22),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+        child: ValueListenableBuilder<Duration>(
+          valueListenable: _audioPos,
+          builder: (_, pos, _) => ValueListenableBuilder<Duration>(
+            valueListenable: _audioDur,
+            builder: (_, dur, _) {
+              final totalMs = dur.inMilliseconds.clamp(1, 99999999);
+              final posMs = pos.inMilliseconds.clamp(0, totalMs);
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
                     children: [
-                      Text(
-                        item.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w600),
+                      const Icon(Icons.audiotrack,
+                          color: WhatsAppIcon.brandGreen, size: 22),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 12.5, fontWeight: FontWeight.w600),
+                            ),
+                            Text(
+                              '${_fmtDur(pos)} / ${_fmtDur(dur)}',
+                              style: const TextStyle(
+                                  fontSize: 10.5, color: Colors.white60),
+                            ),
+                          ],
+                        ),
                       ),
-                      Text(
-                        '${_fmtDur(_audioPos)} / ${_fmtDur(_audioDur)}',
-                        style: const TextStyle(
-                            fontSize: 10.5, color: Colors.white60),
+                      IconButton(
+                        icon: Icon(
+                            _isAudioPlaying ? Icons.pause : Icons.play_arrow),
+                        onPressed: () => _playAudioItem(item),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () async {
+                          await _audioPlayer.stop();
+                          if (mounted) {
+                            setState(() {
+                              _playingAudio = null;
+                              _isAudioPlaying = false;
+                            });
+                          }
+                        },
                       ),
                     ],
                   ),
-                ),
-                IconButton(
-                  icon: Icon(_isAudioPlaying ? Icons.pause : Icons.play_arrow),
-                  onPressed: () => _playAudioItem(item),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close),
-                  onPressed: () async {
-                    await _audioPlayer.stop();
-                    if (mounted) {
-                      setState(() {
-                        _playingAudio = null;
-                        _isAudioPlaying = false;
-                      });
-                    }
-                  },
-                ),
-              ],
-            ),
-            SizedBox(
-              height: 16,
-              child: Slider(
-                value: posMs.toDouble(),
-                max: totalMs.toDouble(),
-                activeColor: WhatsAppIcon.brandGreen,
-                onChanged: (v) =>
-                    _audioPlayer.seek(Duration(milliseconds: v.round())),
-              ),
-            ),
-          ],
+                  SizedBox(
+                    height: 16,
+                    child: Slider(
+                      value: posMs.toDouble(),
+                      max: totalMs.toDouble(),
+                      activeColor: WhatsAppIcon.brandGreen,
+                      onChanged: (v) =>
+                          _audioPlayer.seek(Duration(milliseconds: v.round())),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -1887,160 +2044,3 @@ class _FolderSummary {
   });
 }
 
-class _VaultVideoPlayerScreen extends StatefulWidget {
-  final WhatsAppVaultItem item;
-  final VoidCallback onShare;
-  final VoidCallback onExternal;
-  final Future<bool> Function() onDelete;
-
-  const _VaultVideoPlayerScreen({
-    required this.item,
-    required this.onShare,
-    required this.onExternal,
-    required this.onDelete,
-  });
-
-  @override
-  State<_VaultVideoPlayerScreen> createState() =>
-      _VaultVideoPlayerScreenState();
-}
-
-class _VaultVideoPlayerScreenState extends State<_VaultVideoPlayerScreen> {
-  VideoPlayerController? _controller;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _init();
-  }
-
-  Future<void> _init() async {
-    try {
-      final ctrl = VideoPlayerController.file(File(widget.item.vaultPath));
-      _controller = ctrl;
-      await ctrl.initialize();
-      if (!mounted) return;
-      ctrl.addListener(() {
-        if (mounted) setState(() {});
-      });
-      await ctrl.play();
-      setState(() {});
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ctrl = _controller;
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black87,
-        title: Text(
-          widget.item.name,
-          style: const TextStyle(fontSize: 14),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Open externally',
-            icon: const Icon(Icons.open_in_new),
-            onPressed: widget.onExternal,
-          ),
-          IconButton(
-            tooltip: 'Share',
-            icon: const Icon(Icons.share),
-            onPressed: widget.onShare,
-          ),
-          IconButton(
-            tooltip: 'Delete from Vault',
-            icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-            onPressed: () async {
-              await ctrl?.pause();
-              final deleted = await widget.onDelete();
-              if (deleted && context.mounted) {
-                Navigator.of(context).pop(true);
-              }
-            },
-          ),
-        ],
-      ),
-      body: Center(
-        child: _error != null
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.error_outline,
-                      color: Colors.redAccent, size: 42),
-                  const SizedBox(height: 10),
-                  Text('Could not play inline: $_error',
-                      textAlign: TextAlign.center),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: widget.onExternal,
-                    child: const Text('Open with Video Player'),
-                  ),
-                ],
-              )
-            : ctrl == null || !ctrl.value.isInitialized
-                ? const CircularProgressIndicator(
-                    color: WhatsAppIcon.brandGreen,
-                  )
-                : Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Center(
-                          child: AspectRatio(
-                            aspectRatio: ctrl.value.aspectRatio,
-                            child: VideoPlayer(ctrl),
-                          ),
-                        ),
-                      ),
-                      VideoProgressIndicator(
-                        ctrl,
-                        allowScrubbing: true,
-                        colors: const VideoProgressColors(
-                          playedColor: WhatsAppIcon.brandGreen,
-                        ),
-                      ),
-                      SafeArea(
-                        top: false,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              IconButton(
-                                iconSize: 36,
-                                color: Colors.white,
-                                icon: Icon(
-                                  ctrl.value.isPlaying
-                                      ? Icons.pause_circle
-                                      : Icons.play_circle,
-                                ),
-                                onPressed: () {
-                                  if (ctrl.value.isPlaying) {
-                                    ctrl.pause();
-                                  } else {
-                                    ctrl.play();
-                                  }
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-      ),
-    );
-  }
-}

@@ -1,6 +1,7 @@
 package com.doremi.doremi_flutter
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.os.Environment
 import org.json.JSONArray
@@ -25,13 +26,13 @@ class WhatsAppVaultManager(private val context: Context) {
         val CORE_WHATSAPP_FOLDERS = listOf(
             ".Shared",
             ".StickerThumbs",
-            ".trash",
             ".Thumbs",
             "Backups",
-            "Databases",
             "Media"
         )
+        private val EXCLUDED_TOP_FOLDERS = setOf(".trash", "databases")
         private val SNIFFABLE_EXTS = setOf("", "tmp", "thumb", "stickerthumb", "chk", "enc", "cache", "bin")
+        private val VIDEO_EXTS = setOf("mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v", "flv", "ts", "wmv")
     }
 
     private val lock = Any()
@@ -182,10 +183,18 @@ class WhatsAppVaultManager(private val context: Context) {
                     header[10].toInt() == 0x42 && header[11].toInt() == 0x50 -> "webp"
                 // GIF: GIF8
                 b0 == 0x47 && b1 == 0x49 && b2 == 0x46 && b3 == 0x38 -> "gif"
-                // MP4/MOV/M4A: ....ftyp
-                read >= 8 &&
+                // MP4/MOV/M4A/HEIC/AVIF: ....ftyp<brand>
+                read >= 12 &&
                     header[4].toInt() == 0x66 && header[5].toInt() == 0x74 &&
-                    header[6].toInt() == 0x79 && header[7].toInt() == 0x70 -> "mp4"
+                    header[6].toInt() == 0x79 && header[7].toInt() == 0x70 -> {
+                    val brand = String(header, 8, 4, Charsets.US_ASCII).lowercase()
+                    when (brand) {
+                        "heic", "heix", "hevc", "hevx", "mif1", "msf1" -> "heic"
+                        "avif", "avis" -> "avif"
+                        "m4a ", "m4b " -> "m4a"
+                        else -> inspectFtypContainer(file)
+                    }
+                }
                 // OGG / OPUS: OggS
                 b0 == 0x4F && b1 == 0x67 && b2 == 0x67 && b3 == 0x53 -> "ogg"
                 // PDF: %PDF
@@ -195,14 +204,73 @@ class WhatsAppVaultManager(private val context: Context) {
                 // MP3 (ID3 tag or frame sync)
                 (b0 == 0x49 && b1 == 0x44 && b2 == 0x33) ||
                     (b0 == 0xFF && (b1 == 0xFB || b1 == 0xF3 || b1 == 0xF2)) -> "mp3"
-                // SQLite DB
-                read >= 15 &&
-                    String(header, 0, 15, Charsets.US_ASCII) == "SQLite format 3" -> "db"
                 else -> null
             }
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** Distinguishes real video vs audio-only `.m4a` inside ISO BMFF / MP4 containers. */
+    private fun inspectFtypContainer(file: File): String? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
+            val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
+            when {
+                hasVideo.equals("yes", ignoreCase = true) -> "mp4"
+                hasAudio.equals("yes", ignoreCase = true) -> "m4a"
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { retriever.release() } catch (_: Exception) {}
+        }
+    }
+
+    private fun isExcludedRelativePath(relPath: String): Boolean {
+        val normalized = relPath.trimStart('/').lowercase()
+        return EXCLUDED_TOP_FOLDERS.any { ex ->
+            normalized == ex || normalized.startsWith("$ex/")
+        }
+    }
+
+    /** Permanently removes previously vaulted `.trash` and `Databases` items. */
+    private fun purgeExcludedEntriesLocked(idx: LoadedIndex): Boolean {
+        var changed = false
+        val toRemove = ArrayList<String>()
+        for ((id, obj) in idx.items) {
+            val rp = obj.optString("relativePath")
+            if (isExcludedRelativePath(rp)) {
+                val vPath = obj.optString("vaultPath")
+                if (vPath.isNotEmpty()) {
+                    val vFile = File(vPath)
+                    if (vFile.exists()) {
+                        vFile.delete()
+                        cleanupEmptyParents(vFile.parentFile)
+                    }
+                }
+                toRemove.add(id)
+                changed = true
+            }
+        }
+        for (id in toRemove) idx.items.remove(id)
+
+        val keysToRemove = ArrayList<String>()
+        val keys = idx.visitedFolders.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (EXCLUDED_TOP_FOLDERS.contains(k.lowercase())) {
+                keysToRemove.add(k)
+            }
+        }
+        for (k in keysToRemove) {
+            idx.visitedFolders.remove(k)
+            changed = true
+        }
+        return changed
     }
 
     private fun visitedFoldersToList(visited: JSONObject): List<Map<String, Any>> {
@@ -283,6 +351,9 @@ class WhatsAppVaultManager(private val context: Context) {
         var visitedList: List<Map<String, Any>> = emptyList()
         val stats = synchronized(lock) {
             val idx = loadIndexLocked()
+            if (purgeExcludedEntriesLocked(idx)) {
+                saveIndexLocked(idx)
+            }
             visitedList = visitedFoldersToList(idx.visitedFolders)
             var totalBytes = 0L
             var removedCount = 0
@@ -324,7 +395,7 @@ class WhatsAppVaultManager(private val context: Context) {
             val out = ArrayList<Map<String, Any>>(idx.items.size)
             var totalBytes = 0L
             var removedCount = 0
-            var dirty = false
+            var dirty = purgeExcludedEntriesLocked(idx)
             val toRemove = ArrayList<String>()
 
             for ((id, obj) in idx.items) {
@@ -347,6 +418,20 @@ class WhatsAppVaultManager(private val context: Context) {
                         obj.put("ext", sniffed)
                         obj.put("rawExt", rawExt)
                         obj.put("detectedFromMagic", true)
+                        dirty = true
+                    }
+                } else if (detectedFromMagic && VIDEO_EXTS.contains(ext)) {
+                    // Re-verify previously sniffed `ftyp` files so HEIC/M4A/corrupt files aren't mislabeled as mp4
+                    val verified = detectRealExtension(vFile)
+                    if (verified == null) {
+                        ext = rawExt
+                        detectedFromMagic = false
+                        obj.put("ext", rawExt)
+                        obj.put("detectedFromMagic", false)
+                        dirty = true
+                    } else if (verified != ext) {
+                        ext = verified
+                        obj.put("ext", verified)
                         dirty = true
                     }
                 }
@@ -521,10 +606,11 @@ class WhatsAppVaultManager(private val context: Context) {
                             indexSnapshot.visitedFolders.put(canon, vObj)
                             if (match != null) coreStats[match.name.lowercase()] = Triple(canon, 0, 0L)
                         }
-                        // Also record any extra top-level folder present inside WhatsApp/
+                        // Also record any extra top-level folder present inside WhatsApp/ (except excluded)
                         for (tc in topChildren) {
                             if (!tc.isDirectory) continue
                             val low = tc.name.lowercase()
+                            if (EXCLUDED_TOP_FOLDERS.contains(low)) continue
                             if (!coreStats.containsKey(low)) {
                                 val vObj = JSONObject()
                                 vObj.put("actualName", tc.name)
@@ -552,6 +638,10 @@ class WhatsAppVaultManager(private val context: Context) {
                             if (cancelRequested.get()) break
                             try {
                                 if (child.isDirectory) {
+                                    val childRel = child.absolutePath.removePrefix(rootDir.absolutePath).trimStart('/')
+                                    if (isExcludedRelativePath(childRel)) {
+                                        continue
+                                    }
                                     stack.addLast(child)
                                     continue
                                 }
@@ -565,6 +655,9 @@ class WhatsAppVaultManager(private val context: Context) {
                                 if (fSize <= 0L) continue
                                 val fMod = child.lastModified()
                                 val rawRel = child.absolutePath.removePrefix(rootDir.absolutePath).trimStart('/')
+                                if (isExcludedRelativePath(rawRel)) {
+                                    continue
+                                }
                                 if (isPrimaryRoot && rawRel.contains('/')) {
                                     val topLow = rawRel.substringBefore('/').lowercase()
                                     val prev = coreStats[topLow]

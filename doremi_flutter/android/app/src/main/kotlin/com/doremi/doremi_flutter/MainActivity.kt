@@ -44,13 +44,18 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import java.util.Calendar
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val widgetChannelName = "com.doremi.doremi_flutter/widget"
     private val deviceChannelName = "com.doremi.doremi_flutter/device"
     private val whatsappChannelName = "com.doremi.doremi_flutter/whatsapp_vault"
+    private val socialChannelName = "com.doremi.doremi_flutter/social_vault"
+    private val thumbExecutor = Executors.newFixedThreadPool(2)
     private lateinit var whatsappVault: WhatsAppVaultManager
+    private lateinit var socialVault: SocialVaultManager
     private var pendingAction: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,6 +78,54 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         whatsappVault = WhatsAppVaultManager(this)
+        socialVault = SocialVaultManager(this)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, socialChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "detectSourcePaths" -> {
+                        Thread {
+                            val data = socialVault.detectSourcePaths()
+                            runOnUiThread { result.success(data) }
+                        }.start()
+                    }
+                    "getVaultStatus" -> {
+                        Thread {
+                            val data = socialVault.getVaultStatus()
+                            runOnUiThread { result.success(data) }
+                        }.start()
+                    }
+                    "listVaultItems" -> {
+                        Thread {
+                            val data = socialVault.listVaultItems()
+                            runOnUiThread { result.success(data) }
+                        }.start()
+                    }
+                    "startSync" -> {
+                        result.success(socialVault.startSync())
+                    }
+                    "cancelSync" -> {
+                        result.success(socialVault.cancelSync())
+                    }
+                    "deleteVaultItems" -> {
+                        val ids = call.argument<List<String>>("ids") ?: emptyList()
+                        Thread {
+                            val data = socialVault.deleteVaultItems(ids)
+                            runOnUiThread { result.success(data) }
+                        }.start()
+                    }
+                    "clearTombstones" -> {
+                        Thread {
+                            val count = socialVault.clearTombstones()
+                            runOnUiThread { result.success(count) }
+                        }.start()
+                    }
+                    "getVaultRootPath" -> {
+                        result.success(socialVault.getVaultRootPath())
+                    }
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, whatsappChannelName)
             .setMethodCallHandler { call, result ->
@@ -643,27 +696,54 @@ class MainActivity : FlutterActivity() {
                             result.success(null)
                             return@setMethodCallHandler
                         }
-                        Thread {
+                        thumbExecutor.execute {
                             var bytes: ByteArray? = null
-                            val retriever = MediaMetadataRetriever()
                             try {
-                                retriever.setDataSource(path)
-                                val bmp = retriever.getFrameAtTime(1000000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                                    ?: retriever.frameAtTime
-                                if (bmp != null) {
-                                    val scaled = Bitmap.createScaledBitmap(bmp, 180, 120, true)
-                                    val stream = ByteArrayOutputStream()
-                                    scaled.compress(Bitmap.CompressFormat.JPEG, 70, stream)
-                                    bytes = stream.toByteArray()
-                                    if (scaled != bmp) scaled.recycle()
-                                    bmp.recycle()
+                                val srcFile = File(path)
+                                if (srcFile.exists() && srcFile.length() > 0L) {
+                                    val thumbDir = File(cacheDir, "vault_video_thumbs")
+                                    if (!thumbDir.exists()) thumbDir.mkdirs()
+                                    val keyRaw = "$path|${srcFile.length()}|${srcFile.lastModified()}"
+                                    val key = MessageDigest.getInstance("MD5")
+                                        .digest(keyRaw.toByteArray())
+                                        .joinToString("") { "%02x".format(it) }
+                                    val cacheFile = File(thumbDir, "$key.jpg")
+                                    if (cacheFile.exists() && cacheFile.length() > 0L) {
+                                        bytes = cacheFile.readBytes()
+                                    } else {
+                                        val retriever = MediaMetadataRetriever()
+                                        try {
+                                            retriever.setDataSource(path)
+                                            val bmp = retriever.getFrameAtTime(500000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                                ?: retriever.frameAtTime
+                                            if (bmp != null) {
+                                                val maxDim = 420f
+                                                val w = bmp.width.toFloat()
+                                                val h = bmp.height.toFloat()
+                                                val scale = if (w > h) maxDim / w else maxDim / h
+                                                val targetW = (w * scale.coerceAtMost(1f)).toInt().coerceAtLeast(1)
+                                                val targetH = (h * scale.coerceAtMost(1f)).toInt().coerceAtLeast(1)
+                                                val scaled = if (scale < 1f) {
+                                                    Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
+                                                } else {
+                                                    bmp
+                                                }
+                                                val stream = ByteArrayOutputStream()
+                                                scaled.compress(Bitmap.CompressFormat.JPEG, 80, stream)
+                                                val encoded = stream.toByteArray()
+                                                bytes = encoded
+                                                try { cacheFile.writeBytes(encoded) } catch (_: Exception) {}
+                                                if (scaled != bmp) scaled.recycle()
+                                                bmp.recycle()
+                                            }
+                                        } finally {
+                                            try { retriever.release() } catch (_: Exception) {}
+                                        }
+                                    }
                                 }
-                            } catch (_: Exception) {
-                            } finally {
-                                try { retriever.release() } catch (_: Exception) {}
-                            }
+                            } catch (_: Exception) {}
                             runOnUiThread { result.success(bytes) }
-                        }.start()
+                        }
                     }
                     "hasUsageStatsPermission" -> {
                         val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager

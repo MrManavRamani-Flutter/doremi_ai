@@ -34,14 +34,13 @@ void main() {
     );
   }
 
-  test('WhatsAppVaultItem classifies all 7 WhatsApp folders properly', () {
+  test('WhatsAppVaultItem classifies active 5 folders and separates videos', () {
     final status = makeItem('media/.Statuses/vid1.mp4', 'mp4');
     final profile =
         makeItem('Media/WhatsApp Profile Photos/friend.jpg', 'jpg');
     final sticker = makeItem('Media/WhatsApp Stickers/STK-01.webp', 'webp');
     final stickerThumb = makeItem('.StickerThumbs/st_01.webp', 'webp');
     final thumb = makeItem('.Thumbs/th_01.jpg', 'jpg');
-    final trash = makeItem('.trash/del_01.jpg', 'jpg');
     final sharedTmpRaw = makeItem('.Shared/raw_cache.tmp', 'tmp');
     final sharedTmpImg = makeItem('.Shared/recovered.tmp.jpg', 'jpg',
         detectedFromMagic: true);
@@ -51,35 +50,47 @@ void main() {
         makeItem('Media/WhatsApp Voice Notes/202601/PTT-01.opus', 'opus');
     final doc = makeItem('Media/WhatsApp Documents/report.pdf', 'pdf');
     final backup = makeItem('Backups/wallpapers.backup.crypt14', 'crypt14');
-    final db = makeItem('Databases/msgstore.db.crypt14', 'crypt14');
     final removed =
         makeItem('Media/.Statuses/old.jpg', 'jpg', sourceExists: false);
 
+    // Core folders exclude .trash & Databases
+    expect(WhatsAppVaultService.coreFolderNames,
+        equals(['.Shared', '.StickerThumbs', '.Thumbs', 'Backups', 'Media']));
+
+    // Videos are never treated as images
+    expect(status.isVideo, isTrue);
+    expect(status.isImage, isFalse);
+    expect(vid.isVideo, isTrue);
+    expect(vid.isImage, isFalse);
+    expect(vid.matchesCategory(WaVaultCategory.images), isFalse);
+    expect(vid.matchesCategory(WaVaultCategory.videos), isTrue);
+
+    // Low-res thumbs stay out of Useful and Images tabs
+    expect(stickerThumb.matchesCategory(WaVaultCategory.thumbs), isTrue);
+    expect(stickerThumb.isUseful, isFalse);
+    expect(thumb.matchesCategory(WaVaultCategory.thumbs), isTrue);
+    expect(thumb.isUseful, isFalse);
+
+    // Categories
     expect(status.primaryCategory, WaVaultCategory.statuses);
     expect(profile.primaryCategory, WaVaultCategory.profilePics);
     expect(sticker.primaryCategory, WaVaultCategory.stickers);
-    expect(stickerThumb.matchesCategory(WaVaultCategory.thumbs), isTrue);
-    expect(stickerThumb.matchesCategory(WaVaultCategory.stickers), isTrue);
-    expect(thumb.matchesCategory(WaVaultCategory.thumbs), isTrue);
-    expect(trash.primaryCategory, WaVaultCategory.trash);
+    expect(sticker.isUseful, isTrue);
     expect(sharedTmpRaw.primaryCategory, WaVaultCategory.shared);
     expect(sharedTmpRaw.isUseful, isFalse);
     expect(sharedTmpImg.primaryCategory, WaVaultCategory.shared);
     expect(sharedTmpImg.isUseful, isTrue);
     expect(img.primaryCategory, WaVaultCategory.images);
-    expect(vid.primaryCategory, WaVaultCategory.videos);
     expect(voice.primaryCategory, WaVaultCategory.audio);
     expect(doc.primaryCategory, WaVaultCategory.documents);
     expect(backup.primaryCategory, WaVaultCategory.backups);
-    expect(db.primaryCategory, WaVaultCategory.backups);
     expect(removed.matchesCategory(WaVaultCategory.removedFromWa), isTrue);
     expect(status.matchesCategory(WaVaultCategory.removedFromWa), isFalse);
     expect(voice.parentFolderName, '202601');
-    expect(db.folderPath, 'Databases');
     expect(sharedTmpRaw.topFolder, '.Shared');
   });
 
-  testWidgets('WhatsAppVaultScreen renders icon, summary and all 7 folder cards',
+  testWidgets('WhatsAppVaultScreen hides empty tabs and renders 5 folder cards',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.pumpWidget(
@@ -92,22 +103,18 @@ void main() {
 
     expect(find.text('WhatsApp Vault'), findsOneWidget);
     expect(find.byType(WhatsAppIcon), findsWidgets);
-    expect(find.text('All 7 WhatsApp Folders Status'), findsOneWidget);
+    expect(find.text('All 5 WhatsApp Folders Status'), findsOneWidget);
     for (final name in WhatsAppVaultService.coreFolderNames) {
       expect(find.text(name), findsOneWidget);
     }
+    expect(find.text('.trash'), findsNothing);
+    expect(find.text('Databases'), findsNothing);
 
-    final chipBar = find
-        .byWidgetPredicate(
-          (w) => w is ListView && w.scrollDirection == Axis.horizontal,
-        )
-        .first;
-    await tester.drag(chipBar, const Offset(-600, 0));
-    await tester.pumpAndSettle();
-    await tester.drag(chipBar, const Offset(-600, 0));
-    await tester.pumpAndSettle();
-    await tester.drag(chipBar, const Offset(-600, 0));
-    await tester.pumpAndSettle();
-    expect(find.text('Removed from WA'), findsOneWidget);
+    // When vault has no data, empty category tabs stay hidden; only Folders shows.
+    expect(find.widgetWithText(ChoiceChip, 'Folders (5)'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, 'Statuses'), findsNothing);
+    expect(find.widgetWithText(ChoiceChip, 'Stickers'), findsNothing);
+    expect(find.widgetWithText(ChoiceChip, 'Videos'), findsNothing);
+    expect(find.widgetWithText(ChoiceChip, 'Removed from WA'), findsNothing);
   });
 }
